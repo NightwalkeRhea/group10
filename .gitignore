@@ -1,0 +1,33 @@
+*.o
+*.a
+*.so
+*.dll
+*.dylib
+
+# executable
+*.elf
+*.bin
+*.hex
+*.out
+*.exe
+
+# linkers and maps and stuff
+*.map
+*.lst
+*.lss
+*.dump
+*.dis
+*.sym
+
+# metadata
+*.d
+*.su
+
+*.log
+*.trace
+*.pcap
+
+core
+core.*
+
+build/*
