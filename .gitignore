@@ -30,5 +30,4 @@
 core
 core.*
 
-build/*
 .vscode/*

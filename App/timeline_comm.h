@@ -30,7 +30,7 @@ typedef struct TimelineMailbox {
  * \param pvStorage Pointer to the storage buffer, mustn't be null.
  * \param xItemSize Payload size (bytes), must be positive. 
  *  */
-void vTimelineMailboxInit(TimelineMailbox_t *pxMailbox, void *pvStorage, size_T xItemSize);
+void vTimelineMailboxInit(TimelineMailbox_t *pxMailbox, void *pvStorage, size_t xItemSize);
 
 // Write the latest value to the mailbox. (non-blocking), Single-writer is required. pdTRUE on success;
 BaseType_t xTimelineMailboxWrite(TimelineMailbox_t *pxMailbox, const void *pvItem);
@@ -39,7 +39,9 @@ BaseType_t xTimelineMailboxWrite(TimelineMailbox_t *pxMailbox, const void *pvIte
 BaseType_t xTimelineMailboxRead(const TimelineMailbox_t *pxMailbox, void *pvOut);
 
 // reads in case a newer stable version is in the mailbox
-BaseType_T xTimelineMailboxReadIfUpdated(const TimelineMailbox_t *pxMailbox, void *pvOut, uint32_t *pulLastSeq);
+BaseType_t xTimelineMailboxReadIfUpdated( const TimelineMailbox_t * pxMailbox,
+                                         void * pvOut,
+                                         uint32_t * pulLastSeq );
 
 /*-------------------------------------------------------------------*/
 /* Polling event bits */
