@@ -83,6 +83,10 @@
 #define mainVALUE_SENT_FROM_TIMER          ( 200UL )
 
 /*-----------------------------------------------------------*/
+static TickType_t lastTaskTick = 0;
+static TickType_t lastTimerTick = 0;
+static uint32_t missedTask = 0, missedTimer = 0;
+
 
 /*
  * The tasks as described in the comments at the top of this file.
@@ -234,6 +238,8 @@ static void prvQueueReceiveTask( void * pvParameters )
 
     static uint32_t ulLastSeqTask = 0U;
     static uint32_t ulLastSeqTimer = 0U;
+    static uint32_t ulPrevSeqTask = 0U;
+    static uint32_t ulPrevSeqTimer = 0U;
 
     BlinkyMsg_t xMsg;
     for( ; ; )
@@ -255,18 +261,50 @@ static void prvQueueReceiveTask( void * pvParameters )
              *  xTracePrintF(channel, "Value 1: %d, Value 2: %d", val1, val2);
              * See trcPrint.h for details.
              *****************************************************************/
-        if (xTimelineMailboxReadIfUpdated(&xMbxFromTask, &xMsg, &ulLastSeqTask ) == pdTRUE){
-            printf( "Message received from task In mailbox\r\n" );
-            xTracePrint( xUserEventLogChannel, "Message received from task in mailbox again" );
+    if( xTimelineMailboxReadIfUpdated( &xMbxFromTask, &xMsg, &ulLastSeqTask ) == pdTRUE )
+    {
+        uint32_t delta = ulLastSeqTask - ulPrevSeqTask;
+
+        /* Each write increments seq by 2 (odd->even), so missed writes = (delta/2 - 1). */
+        if( delta > 2U )
+        {
+            missedTask += ( delta / 2U ) - 1U;
         }
+        ulPrevSeqTask = ulLastSeqTask;
+
+        configASSERT( xMsg.ulValue == mainVALUE_SENT_FROM_TASK );
+        configASSERT( xMsg.xTick >= lastTaskTick );
+        lastTaskTick = xMsg.xTick;
+
+        printf( "Message received from task In mailbox\r\n" );
+    }
 
         /* Poll mailbox from timer. */
         if( xTimelineMailboxReadIfUpdated( &xMbxFromTimer, &xMsg, &ulLastSeqTimer ) == pdTRUE )
         {
+            uint32_t delta = ulLastSeqTimer - ulPrevSeqTimer;
+
+            if( delta > 2U )
+            {
+                missedTimer += ( delta / 2U ) - 1U;
+            }
+            ulPrevSeqTimer = ulLastSeqTimer;
+
+            configASSERT( xMsg.ulValue == mainVALUE_SENT_FROM_TIMER );
+            configASSERT( xMsg.xTick >= lastTimerTick );
+            lastTimerTick = xMsg.xTick;
+
             printf( "Message received from software timer in mailbox\r\n" );
-            xTracePrint( xUserEventLogChannel, "Message received from software timer in mailbox again" );
         }
-        vTaskDelay(pdMS_TO_TICKS(10U));
+        vTaskDelay(pdMS_TO_TICKS(5000U));
+        static TickType_t lastPrint = 0;
+        TickType_t now = xTaskGetTickCount();
+        if( ( now - lastPrint ) >= pdMS_TO_TICKS(1000) )
+        {
+            lastPrint = now;
+            printf("Missed updates: task=%u timer=%u\r\n",
+            (unsigned) missedTask, (unsigned) missedTimer );
+        }
     }
 }
 /*-----------------------------------------------------------*/

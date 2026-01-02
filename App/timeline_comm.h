@@ -43,6 +43,8 @@ BaseType_t xTimelineMailboxReadIfUpdated( const TimelineMailbox_t * pxMailbox,
                                          void * pvOut,
                                          uint32_t * pulLastSeq );
 
+// helper API st the receiver can read seq atomically and compute missed updates 
+uint32_t ulTimelineMailboxGetSeq(const TimelineMailbox_t *pxMailbox);
 /*-------------------------------------------------------------------*/
 /* Polling event bits */
 typedef struct {

@@ -121,16 +121,25 @@ BaseType_t xTimelineMailboxReadIfUpdated( const TimelineMailbox_t * pxMailbox,
     if( ( ( ulCurSeq & 1U ) == 0U ) && ( ulCurSeq != *pulLastSeq ) )
     {
         if( xTimelineMailboxRead( pxMailbox, pvOut ) == pdTRUE )
-        {
+        {   
+            
             /* After a successful read, record the current stable seq. */
-            *pulLastSeq = pxMailbox->ulSeq;
-            return pdTRUE;
+            ulCurSeq = pxMailbox->ulSeq;
+            if((ulCurSeq & 1U)== 0U){
+                *pulLastSeq = ulCurSeq;
+                return pdTRUE;
+            }
         }
     }
 
     return pdFALSE;
 }
 
+uint32_t ulTimelineMailboxGetSeq(const TimelineMailbox_t *pxMailbox){
+    configASSERT(pxMailbox != NULL);
+    return pxMailbox->ulSeq;
+
+}
 /*-----------------------------------------------------------*/
 /* Event bits                                                 */
 /*-----------------------------------------------------------*/
