@@ -1,6 +1,6 @@
 #include "tt_scheduler.h"
 #include "tt_config.h"
-
+#include "tt_tasks.h"
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -60,40 +60,158 @@ typedef struct {
     int16_t running_task_idx; /* -1 if none */
 } TT_Scheduler;
 
+
 /* =========================
  *  Static scheduler state
  * ========================= */
 
 static TT_Scheduler tt;
-static TT_TaskRt tt_rt[TT_MAX_TASKS];
+static TT_TaskRt tt_rt[TT_MAX_TASKS]; //array of structs for each task at run time
 
 /* Per-task param storage (stable pointers) */
 static uint16_t tt_task_param_idx[TT_MAX_TASKS];
 
 /* Cleanup task objects (static) */
-static StaticTask_t tt_cleanup_tcb;
-static StackType_t  tt_cleanup_stack[TT_CLEANUP_TASK_STACK_WORDS];
-static TaskHandle_t tt_cleanup_handle = NULL;
+static StaticTask_t tt_cleanup_tcb; //tcb storage for that task
+static StackType_t  tt_cleanup_stack[TT_CLEANUP_TASK_STACK_WORDS]; //stack buffer for that task
+static TaskHandle_t tt_cleanup_handle = NULL; //task handle
 
 /* Pending deletions bitset (simple + deterministic) */
 static volatile uint32_t tt_pending_delete_mask[(TT_MAX_TASKS + 31u) / 32u];
 
-/* =========================
- *  Time conversion helpers
- * ========================= */
-// /*
-// /* Convert microseconds to ticks (rounded down). */
-// static TickType_t tt_us_to_ticks(uint32_t us)
-// {
-//     /* ticks = us * configTICK_RATE_HZ / 1_000_000 */
-//     /* Use 64-bit to avoid overflow. */
-//     uint64_t num = (uint64_t)us * (uint64_t)configTICK_RATE_HZ;
-//     return (TickType_t)(num / 1000000ull);
-// }
+void vTask1(void *arg);
 
-// /* Convert major/subframe to ticks (must be consistent) */
-// static TickType_t tt_major_ticks(void)   { return tt_us_to_ticks(TT_MAJOR_US); }
-// static TickType_t tt_subframe_ticks(void){ return tt_us_to_ticks(TT_SUBFRAME_US); }
+
+//HELPERS
+
+/* Convert microseconds to ticks (rounded down). */
+static TickType_t tt_us_to_ticks(uint32_t us)
+{
+    /* ticks = us * configTICK_RATE_HZ / 1_000_000 */
+    /* Use 64-bit to avoid overflow. */
+    uint64_t num = (uint64_t)us * (uint64_t)configTICK_RATE_HZ;
+    return (TickType_t)(num / 1000000ull);
+}
+
+/* Convert major/subframe to ticks (must be consistent) */
+static TickType_t tt_major_ticks(void)   { return tt_us_to_ticks(TT_MAJOR_US); }
+
+
+/* sort HRT slots by start tick, enforces deterministic behavior*/
+static void tt_sort_subframe_list(uint8_t sf)
+{
+    TT_SubframeHrtList *L = &tt.table.hrt[sf];
+
+    /* insertion sort on indices by tt.rt[idx].start_tick (small N) */
+    for (uint8_t i = 1; i < L->count; i++)
+    {
+        uint8_t key = L->task_idx[i];
+        TickType_t key_start = tt.rt[key].start_tick;
+
+        int j = (int)i - 1;
+        while (j >= 0)
+        {
+            uint8_t cur = L->task_idx[j];
+            if (tt.rt[cur].start_tick <= key_start) break;
+            L->task_idx[j + 1] = cur;
+            j--;
+        }
+        L->task_idx[j + 1] = key;
+    }
+}
+
+
+/* public API */
+/* derive other tables from table defined at compile time (TT_TaskCfg) */
+
+void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
+{
+    configASSERT(cfg != NULL);
+    configASSERT(task_count > 0);
+    configASSERT(task_count <= TT_MAX_TASKS);
+    configASSERT(TT_SUBFRAME_COUNT > 0);
+
+    memset(&tt, 0, sizeof(tt));
+    memset(tt_rt, 0, sizeof(tt_rt));
+    memset((void*)tt_pending_delete_mask, 0, sizeof(tt_pending_delete_mask));
+
+    tt.cfg = cfg;
+    tt.rt = tt_rt;
+    tt.task_count = task_count;
+    tt.running_task_idx = -1;
+
+    /* Precompute tick values and build tables */
+    for (uint16_t i = 0; i < task_count; i++)
+    {
+        tt.rt[i].handle = NULL;
+        tt.rt[i].state = RT_INACTIVE;
+
+        /* Cache time fields in ticks */
+        tt.rt[i].start_tick = tt_us_to_ticks(cfg[i].start_us);
+        tt.rt[i].end_tick   = tt_us_to_ticks(cfg[i].end_us);
+
+        /* Build dispatch tables */
+        if (cfg[i].type == TT_HRT)
+        {
+            configASSERT(cfg[i].subframe_id < TT_SUBFRAME_COUNT);
+
+            TT_SubframeHrtList *L = &tt.table.hrt[cfg[i].subframe_id];
+            configASSERT(L->count < TT_MAX_HRT_PER_SUBFRAME);
+
+            L->task_idx[L->count++] = (uint8_t)i;
+        }
+        else
+        {
+            /* SRT */
+            configASSERT(tt.srt.count < TT_MAX_SRT);
+            tt.srt.task_idx[tt.srt.count++] = (uint8_t)i;
+        }
+
+        /* Stable per-task index pointer */
+        tt_task_param_idx[i] = i;
+    }
+
+    /* Sort HRT tasks within each subframe by start time */
+    for (uint8_t sf = 0; sf < TT_SUBFRAME_COUNT; sf++)
+    {
+        if (tt.table.hrt[sf].count > 1)
+        {
+            tt_sort_subframe_list(sf);
+        }
+        tt.cursor.next_hrt_pos[sf] = 0;
+    }
+
+    tt.srt.rr_pos = 0;
+}
+
+/* start the scheduler */
+void vTT_Start(void) 
+{
+    //initializations: major frame tick, current frame, task id
+    //we are at the beginning of the timeline, nobody is currently the scheduled task
+    tt.major_start_tick = xTaskGetTickCount();
+    tt.current_subframe = 0u;
+    tt.running_task_idx=-1;
+    
+    // create tasks statically
+    for (int i=0; i<tt.task_count; i++){
+        if (tt.cfg[i].type != TT_HRT) continue;
+        //TaskHandle_t h = xTaskCreateStatic(tt.cfg[i].entry, tt.cfg[i].task_name, TT_HRT)
+        //need to choose stack size for hrt tasks
+        
+    }
+    
+
+
+    
+    
+
+}
+//configUSE_TICK_HOOK=1
+
+void vApplicationTickHook(void) {
+    vTT_TickHook();
+}
 
 // /* =========================
 //  *  Small bitset helpers
@@ -142,31 +260,7 @@ static volatile uint32_t tt_pending_delete_mask[(TT_MAX_TASKS + 31u) / 32u];
 //     for(;;) { }
 // }
 
-// /* =========================
-//  *  Sorting HRT slots by start_tick
-//  * ========================= */
 
-// static void tt_sort_subframe_list(uint8_t sf)
-// {
-//     TT_SubframeHrtList *L = &tt.table.hrt[sf];
-
-//     /* insertion sort on indices by tt.rt[idx].start_tick (small N) */
-//     for (uint8_t i = 1; i < L->count; i++)
-//     {
-//         uint8_t key = L->task_idx[i];
-//         TickType_t key_start = tt.rt[key].start_tick;
-
-//         int j = (int)i - 1;
-//         while (j >= 0)
-//         {
-//             uint8_t cur = L->task_idx[j];
-//             if (tt.rt[cur].start_tick <= key_start) break;
-//             L->task_idx[j + 1] = cur;
-//             j--;
-//         }
-//         L->task_idx[j + 1] = key;
-//     }
-// }
 
 // /* =========================
 //  *  Cleanup task (not ISR)
@@ -201,69 +295,7 @@ static volatile uint32_t tt_pending_delete_mask[(TT_MAX_TASKS + 31u) / 32u];
 //     }
 // }
 
-// /* =========================
-//  *  Public API
-//  * ========================= */
 
-// void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
-// {
-//     configASSERT(cfg != NULL);
-//     configASSERT(task_count > 0);
-//     configASSERT(task_count <= TT_MAX_TASKS);
-//     configASSERT(TT_SUBFRAME_COUNT > 0);
-
-//     memset(&tt, 0, sizeof(tt));
-//     memset(tt_rt, 0, sizeof(tt_rt));
-//     memset((void*)tt_pending_delete_mask, 0, sizeof(tt_pending_delete_mask));
-
-//     tt.cfg = cfg;
-//     tt.rt = tt_rt;
-//     tt.task_count = task_count;
-//     tt.running_task_idx = -1;
-
-//     /* Precompute tick values and build tables */
-//     for (uint16_t i = 0; i < task_count; i++)
-//     {
-//         tt.rt[i].handle = NULL;
-//         tt.rt[i].state = RT_INACTIVE;
-
-//         /* Cache time fields in ticks */
-//         tt.rt[i].start_tick = tt_us_to_ticks(cfg[i].start_us);
-//         tt.rt[i].end_tick   = tt_us_to_ticks(cfg[i].end_us);
-
-//         /* Build dispatch tables */
-//         if (cfg[i].type == TT_HRT)
-//         {
-//             configASSERT(cfg[i].subframe_id < TT_SUBFRAME_COUNT);
-
-//             TT_SubframeHrtList *L = &tt.table.hrt[cfg[i].subframe_id];
-//             configASSERT(L->count < TT_MAX_HRT_PER_SUBFRAME);
-
-//             L->task_idx[L->count++] = (uint8_t)i;
-//         }
-//         else
-//         {
-//             /* SRT */
-//             configASSERT(tt.srt.count < TT_MAX_SRT);
-//             tt.srt.task_idx[tt.srt.count++] = (uint8_t)i;
-//         }
-
-//         /* Stable per-task index pointer */
-//         tt_task_param_idx[i] = i;
-//     }
-
-//     /* Sort HRT tasks within each subframe by start time */
-//     for (uint8_t sf = 0; sf < TT_SUBFRAME_COUNT; sf++)
-//     {
-//         if (tt.table.hrt[sf].count > 1)
-//         {
-//             tt_sort_subframe_list(sf);
-//         }
-//         tt.cursor.next_hrt_pos[sf] = 0;
-//     }
-
-//     tt.srt.rr_pos = 0;
-// }
 
 // void vTT_Start(void)
 // {

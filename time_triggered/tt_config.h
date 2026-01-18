@@ -6,11 +6,11 @@
  *  Compile-time parameters
  * ========================= */
 
-/* Major frame duration in microseconds (e.g., 100ms) */
-#define TT_MAJOR_US              (100000u)
+/* Major frame duration in microseconds (50ms) */
+#define TT_MAJOR_US              (50000u)
 
 /* Number of subframes inside the major frame */
-#define TT_SUBFRAME_COUNT        (10u)
+#define TT_SUBFRAME_COUNT        (5u)
 
 /* Derived (must divide evenly) */
 #define TT_SUBFRAME_US           (TT_MAJOR_US / TT_SUBFRAME_COUNT)
