@@ -20,8 +20,12 @@
 #define TT_MAX_HRT_PER_SUBFRAME  (8u)
 #define TT_MAX_SRT               (16u)
 
-/* Cleanup task settings (deletes killed/done tasks outside ISR) */
+/* TEMPORARY VALUE FOR STACK SIZE OF EACH TASK, TO BE CHANGED!*/ ///////////////////
+#define TT_HRT_STACK_WORDS 256
+#define TT_HRT_PRIORITY (configMAX_PRIORITIES)
+
+/* Cleanup task settings (deletes killed/done tasks outside ISR) 
+because it is forbidden to call vTaskDelete in ISR context*/
 #define TT_CLEANUP_TASK_STACK_WORDS (256u)
 #define TT_CLEANUP_TASK_PRIORITY    (configMAX_PRIORITIES - 1)
-
 #endif /* TT_CONFIG_H */

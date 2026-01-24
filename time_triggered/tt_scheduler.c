@@ -22,6 +22,10 @@ typedef struct {
     TaskHandle_t handle;
     TT_RunState state;
 
+    //tcb and array for each task needed for static creation //////////////////
+    StaticTask_t tcb; 
+    StackType_t stack[TT_HRT_STACK_WORDS]; 
+
     TickType_t start_tick; /* cached from cfg.start_us */
     TickType_t end_tick;   /* cached from cfg.end_us */
 } TT_TaskRt;
@@ -95,7 +99,7 @@ static TickType_t tt_us_to_ticks(uint32_t us)
 
 /* Convert major/subframe to ticks (must be consistent) */
 static TickType_t tt_major_ticks(void)   { return tt_us_to_ticks(TT_MAJOR_US); }
-
+static TickType_t tt_subframe_ticks(void)   { return tt_us_to_ticks(TT_SUBFRAME_US); }
 
 /* sort HRT slots by start tick, enforces deterministic behavior*/
 static void tt_sort_subframe_list(uint8_t sf)
@@ -187,30 +191,98 @@ void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
 /* start the scheduler */
 void vTT_Start(void) 
 {
+    
+    // create tasks statically
+    for (int i=0; i<tt.task_count; i++){
+        if (tt.cfg[i].type != TT_HRT) continue;
+        tt.rt[i].handle = xTaskCreateStatic(tt.cfg[i].entry, tt.cfg[i].task_name, TT_HRT_STACK_WORDS, tt.cfg[i].arg , TT_HRT_PRIORITY, tt.rt[i].stack, &tt.rt[i].tcb ); 
+        configASSERT(tt.rt[i].handle != NULL);
+        vTaskSuspend(tt.rt[i].handle); // we suspend them and then we follow the schedulingwe planned to do
+        tt.rt[i].state = RT_INACTIVE; //mark them as inactive
+
+        
+        
+    }
     //initializations: major frame tick, current frame, task id
     //we are at the beginning of the timeline, nobody is currently the scheduled task
     tt.major_start_tick = xTaskGetTickCount();
     tt.current_subframe = 0u;
     tt.running_task_idx=-1;
     
-    // create tasks statically
-    for (int i=0; i<tt.task_count; i++){
-        if (tt.cfg[i].type != TT_HRT) continue;
-        //TaskHandle_t h = xTaskCreateStatic(tt.cfg[i].entry, tt.cfg[i].task_name, TT_HRT)
-        //need to choose stack size for hrt tasks
-        
+
+    //not sure if necessary yet:
+    //guarantee clean start in case configure isnt called before start
+    for (uint8_t sf = 0; sf < TT_SUBFRAME_COUNT; sf++)
+    {
+        tt.cursor.next_hrt_pos[sf] = 0;
     }
-    
-
-
-    
-    
-
 }
 //configUSE_TICK_HOOK=1
 
 void vApplicationTickHook(void) {
     vTT_TickHook();
+}
+
+void vTT_TickHook(void) {
+    TickType_t now = xTaskGetTickCountFromISR();
+    TickType_t dt = now - tt.major_start_tick;
+    TickType_t major_len = tt_major_ticks();
+    TickType_t sf_len = tt_subframe_ticks();
+
+    //configuration error: tick rate too low for configured timing
+    configASSERT(major_len > 0);
+    configASSERT(sf_len > 0);
+
+    if ( dt >= major_len) {
+        //end of major frame (rollover), reset everything to do with positional variables
+        tt.major_start_tick = now;
+        tt.current_subframe = 0; //restarts from its first task in the list
+        tt.running_task_idx = -1;
+        for (uint8_t sfi =0; sfi < TT_SUBFRAME_COUNT; sfi++) {
+            tt.cursor.next_hrt_pos[sfi]=0;
+        }
+        //reset also the srt pointer or whatever it will be
+        return;
+    }
+    //compute current subframe
+    uint8_t sf = (uint8_t)(dt/sf_len); //example: 20/10 = 2 => 2nd subframe
+    if ( sf >= TT_SUBFRAME_COUNT)
+        sf = (TT_SUBFRAME_COUNT-1);
+    
+    
+    tt.current_subframe = sf;
+
+    //Try to dispatch next HRT task for this subframe if due
+    TT_SubframeHrtList *list = &tt.table.hrt[sf];
+    uint8_t pos = tt.cursor.next_hrt_pos[sf];
+    
+    if (pos < list->count)
+    {
+        uint16_t idx = (uint16_t)list->task_idx[pos];
+        
+        // verify task was created
+        configASSERT(tt.rt[idx].handle != NULL);
+        
+        TickType_t start_abs = tt.major_start_tick + tt.rt[idx].start_tick; //beginning of current major frame + offset of task start tick
+
+        // start when we reach start time and CPU is available
+        if (now >= start_abs && tt.running_task_idx < 0)
+        {
+            //advance cursor to next task in this subframe
+            tt.cursor.next_hrt_pos[sf] = (uint8_t)(pos + 1u);
+            
+            //mark it as running and resume task 
+            tt.running_task_idx = (int16_t)idx;
+            tt.rt[idx].state = RT_RUNNING;
+            xTaskResumeFromISR(tt.rt[idx].handle);
+            //next: detect when it task finishes
+            //      enforce deadlines (deadline_abs, relative)
+                        //if past deadline -> suspends or kills it, mark as rt_killed , set tt.running_task_idx=-1
+
+        }
+
+    }
+    
 }
 
 // /* =========================
