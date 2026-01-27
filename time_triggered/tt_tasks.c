@@ -26,9 +26,55 @@ static const TT_TaskCfg tt_tasks[] = {
     
 };
 
+//example to implement cooperative deletion on a task (for tests)
+//random values
 
-void vTask1(void *arg) { }
-void vTask2(void *arg) { }
+void vTask1(void *arg)
+{
+    (void)arg;
+
+    vTaskSuspend(NULL); // wait for first release
+
+    for (;;)
+    {
+        uint16_t my_id = vTT_GetMyId();
+
+        for (volatile uint32_t k = 0; k < 50000u; k++)
+        {
+            if (vTT_KillRequested(my_id))
+            {
+                // terminate cooperatively on deadline miss
+                vTT_MarkDone(my_id);
+            }
+        }
+
+        vTT_MarkDoneAndPark(my_id);
+    }
+}
+
+
+void vTask2(void *arg)
+{
+    (void)arg;
+
+    vTaskSuspend(NULL); // wait for first release
+
+    for (;;)
+    {
+        uint16_t my_id = vTT_GetMyId();
+
+        for (volatile uint32_t k = 0; k < 50000u; k++)
+        {
+            if (vTT_KillRequested(my_id))
+            {
+                // terminate cooperatively on deadline miss
+                vTT_MarkDone(my_id);
+            }
+        }
+
+        vTT_MarkDoneAndPark(my_id);
+    }
+}
 void vTask3(void *arg) { }
 void vTask4(void *arg) { }
 void vTask5(void *arg) { }

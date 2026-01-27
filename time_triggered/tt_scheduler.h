@@ -15,6 +15,11 @@ typedef enum {
     TT_SRT = 1
 } TT_TaskType;
 
+uint16_t vTT_GetMyId(void);
+uint8_t  vTT_KillRequested(uint16_t id);
+void     vTT_MarkDone(uint16_t id);
+
+
 /* “All scheduling parameters are defined here” */
 typedef struct {
     const char *task_name;

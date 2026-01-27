@@ -9,7 +9,6 @@
 /* =========================
  *  Internal types (private)
  * ========================= */
-
 typedef enum {
     RT_INACTIVE = 0,
     RT_READY,
@@ -81,7 +80,7 @@ static StackType_t  tt_cleanup_stack[TT_CLEANUP_TASK_STACK_WORDS]; //stack buffe
 static TaskHandle_t tt_cleanup_handle = NULL; //task handle
 
 /* Pending deletions bitset (simple + deterministic) */
-static volatile uint32_t tt_pending_delete_mask[(TT_MAX_TASKS + 31u) / 32u];
+static volatile uint32_t tt_kill_mask[(TT_MAX_TASKS + 31u) / 32u];
 
 void vTask1(void *arg);
 
@@ -124,9 +123,55 @@ static void tt_sort_subframe_list(uint8_t sf)
     }
 }
 
+//safe deletion helpers
+static inline void tt_kill_set(uint16_t idx)
+{
+    tt_kill_mask[idx >> 5] |= (1u << (idx & 31u)); //mark a task for deletion
+}
+
+static inline uint8_t tt_kill_is_set(uint16_t idx) 
+{
+    return (tt_kill_mask[idx >> 5] & (1u << (idx & 31u))) ? 1u : 0u; //checks f task is marked, returns 1 if set, 0 if clear
+}
+
+static inline void tt_kill_clear(uint16_t idx)
+{
+    tt_kill_mask[idx >> 5] &= ~(1u << (idx & 31u)); //removes deletion mark
+}
+
+static uint16_t tt_id_from_handle(TaskHandle_t h)
+{
+    for (uint16_t i = 0; i < tt.task_count; i++)
+    {
+        if (tt.rt[i].handle == h) return i;
+    }
+    configASSERT(!"TT: handle not found");
+    return 0;
+}
+
+
 
 /* public API */
 /* derive other tables from table defined at compile time (TT_TaskCfg) */
+uint16_t vTT_GetMyId(void)
+{
+    TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    return tt_id_from_handle(me);
+}
+
+uint8_t vTT_KillRequested(uint16_t id)
+{
+    return tt_kill_is_set(id);
+}
+
+void vTT_MarkDone(uint16_t id)
+{
+    tt_kill_clear(id);           //in case a kill was pending
+    tt.rt[id].state = RT_DONE;   //tells tick hook CPU is free
+    vTaskSuspend(NULL);          //suspend until next release
+}
+
+
 
 void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
 {
@@ -137,7 +182,8 @@ void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
 
     memset(&tt, 0, sizeof(tt));
     memset(tt_rt, 0, sizeof(tt_rt));
-    memset((void*)tt_pending_delete_mask, 0, sizeof(tt_pending_delete_mask));
+    memset((void*)tt_kill_mask, 0, sizeof(tt_kill_mask));
+
 
     tt.cfg = cfg;
     tt.rt = tt_rt;
@@ -187,6 +233,7 @@ void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
 
     tt.srt.rr_pos = 0;
 }
+
 
 /* start the scheduler */
 void vTT_Start(void) 
@@ -252,6 +299,29 @@ void vTT_TickHook(void) {
     
     tt.current_subframe = sf;
 
+    //deterministic completion
+    if(tt.running_task_idx>=0){
+            uint16_t ridx=(uint16_t) tt.running_task_idx;
+            TickType_t end_abs = tt.major_start_tick + tt.rt[ridx].end_tick;
+            //deadline miss: task running past its deadline
+            if((tt.rt[ridx].state == RT_RUNNING) && (now >=end_abs)){
+                tt.running_task_idx=-1;
+                tt.rt[ridx].state = RT_KILLED;
+
+                //do something to delete the task
+                //cooperative termination since it cannot be safely deleted from ISR coontext (tick hook)
+                //signal from scheduler inside vTTtickhook to task: kill request flag
+
+                tt_kill_set(ridx); //mark as killed: SAFE
+
+            }
+            else if (tt.rt[ridx].state == RT_DONE)
+            {
+                tt.rt[ridx].state = RT_INACTIVE;
+                tt.running_task_idx = -1;
+            }
+    }
+
     //Try to dispatch next HRT task for this subframe if due
     TT_SubframeHrtList *list = &tt.table.hrt[sf];
     uint8_t pos = tt.cursor.next_hrt_pos[sf];
@@ -260,8 +330,7 @@ void vTT_TickHook(void) {
     {
         uint16_t idx = (uint16_t)list->task_idx[pos];
         
-        // verify task was created
-        configASSERT(tt.rt[idx].handle != NULL);
+        
         
         TickType_t start_abs = tt.major_start_tick + tt.rt[idx].start_tick; //beginning of current major frame + offset of task start tick
 
@@ -274,142 +343,21 @@ void vTT_TickHook(void) {
             //mark it as running and resume task 
             tt.running_task_idx = (int16_t)idx;
             tt.rt[idx].state = RT_RUNNING;
+            tt_kill_clear(idx);//clear it from previous frame
             xTaskResumeFromISR(tt.rt[idx].handle);
-            //next: detect when it task finishes
-            //      enforce deadlines (deadline_abs, relative)
-                        //if past deadline -> suspends or kills it, mark as rt_killed , set tt.running_task_idx=-1
+            
 
         }
+        
 
     }
     
 }
 
-// /* =========================
-//  *  Small bitset helpers
-//  * ========================= */
-
-// static void tt_mark_pending_delete(uint16_t idx)
-// {
-//     uint32_t w = (uint32_t)(idx / 32u);
-//     uint32_t b = (uint32_t)(idx % 32u);
-//     tt_pending_delete_mask[w] |= (1u << b);
-// }
-
-// static int tt_is_pending_delete(uint16_t idx)
-// {
-//     uint32_t w = (uint32_t)(idx / 32u);
-//     uint32_t b = (uint32_t)(idx % 32u);
-//     return ((tt_pending_delete_mask[w] >> b) & 1u) != 0u;
-// }
-
-// static void tt_clear_pending_delete(uint16_t idx)
-// {
-//     uint32_t w = (uint32_t)(idx / 32u);
-//     uint32_t b = (uint32_t)(idx % 32u);
-//     tt_pending_delete_mask[w] &= ~(1u << b);
-// }
-
-// /* =========================
-//  *  Task trampoline
-//  * ========================= */
-
-// static void tt_task_trampoline(void *pv)
-// {
-//     const uint16_t idx = *(const uint16_t *)pv;
-
-//     /* Run-to-completion model: execute once, then self-suspend */
-//     tt.rt[idx].state = RT_RUNNING;
-
-//     /* Call user entry */
-//     tt.cfg[idx].entry(tt.cfg[idx].arg);
-
-//     /* Mark done and suspend forever (cleanup task will delete if desired) */
-//     tt.rt[idx].state = RT_DONE;
-//     vTaskSuspend(NULL);
-
-//     /* Should never reach here */
-//     for(;;) { }
-// }
 
 
 
-// /* =========================
-//  *  Cleanup task (not ISR)
-//  * ========================= */
 
-// static void tt_cleanup_task(void *arg)
-// {
-//     (void)arg;
-
-//     for (;;)
-//     {
-//         /* Scan deterministically: fixed order 0..task_count-1 */
-//         for (uint16_t i = 0; i < tt.task_count; i++)
-//         {
-//             if (tt_is_pending_delete(i))
-//             {
-//                 TaskHandle_t h = tt.rt[i].handle;
-//                 if (h != NULL)
-//                 {
-//                     /* Delete outside ISR context (safe) */
-//                     vTaskDelete(h);
-//                     tt.rt[i].handle = NULL;
-//                 }
-
-//                 tt_clear_pending_delete(i);
-//                 tt.rt[i].state = RT_INACTIVE;
-//             }
-//         }
-
-//         /* Small sleep to reduce overhead; deterministic enough */
-//         vTaskDelay(1);
-//     }
-// }
-
-
-
-// void vTT_Start(void)
-// {
-//     /* Create cleanup task (static) */
-//     if (tt_cleanup_handle == NULL)
-//     {
-//         tt_cleanup_handle = xTaskCreateStatic(
-//             tt_cleanup_task,
-//             "TT_CLEAN",
-//             TT_CLEANUP_TASK_STACK_WORDS,
-//             NULL,
-//             TT_CLEANUP_TASK_PRIORITY,
-//             tt_cleanup_stack,
-//             &tt_cleanup_tcb
-//         );
-//         configASSERT(tt_cleanup_handle != NULL);
-//     }
-
-//     /* Initialize frame timing */
-//     tt.major_start_tick = xTaskGetTickCount();
-//     tt.current_subframe = 0;
-
-//     /* Create all timeline tasks in suspended state (static creation recommended) */
-//     for (uint16_t i = 0; i < tt.task_count; i++)
-//     {
-//         /* Create as normal task and suspend immediately.
-//            If you want FULL static allocation per task, you can extend TT_TaskCfg
-//            with stack/tcb buffers and use xTaskCreateStatic for each task. */
-//         BaseType_t ok = xTaskCreate(
-//             tt_task_trampoline,
-//             (tt.cfg[i].task_name != NULL) ? tt.cfg[i].task_name : "TT_TASK",
-//             configMINIMAL_STACK_SIZE,
-//             (void *)&tt_task_param_idx[i],
-//             /* Same priority for all, TT controls readiness */
-//             tskIDLE_PRIORITY + 1,
-//             &tt.rt[i].handle
-//         );
-//         configASSERT(ok == pdPASS);
-//         vTaskSuspend(tt.rt[i].handle);
-//         tt.rt[i].state = RT_INACTIVE;
-//     }
-// }
 
 // /* Tick hook: called from vApplicationTickHook() */
 // void vTT_TickHook(void)
