@@ -166,9 +166,9 @@ uint8_t vTT_KillRequested(uint16_t id)
 
 void vTT_MarkDone(uint16_t id)
 {
-    tt_kill_clear(id);           //in case a kill was pending
+    tt_kill_clear(id); //in case a kill was pending
     tt.rt[id].state = RT_DONE;   //tells tick hook CPU is free
-    vTaskSuspend(NULL);          //suspend until next release
+    vTaskSuspend(NULL);//suspend until next release
 }
 
 
@@ -287,8 +287,10 @@ void vTT_TickHook(void) {
         tt.running_task_idx = -1;
         for (uint8_t sfi =0; sfi < TT_SUBFRAME_COUNT; sfi++) {
             tt.cursor.next_hrt_pos[sfi]=0;
+            
         }
-        //reset also the srt pointer or whatever it will be
+
+        //TO DO:reset also the srt pointer or whatever it will be
         return;
     }
     //compute current subframe
@@ -298,21 +300,20 @@ void vTT_TickHook(void) {
     
     
     tt.current_subframe = sf;
-
+    
     //deterministic completion
     if(tt.running_task_idx>=0){
             uint16_t ridx=(uint16_t) tt.running_task_idx;
             TickType_t end_abs = tt.major_start_tick + tt.rt[ridx].end_tick;
             //deadline miss: task running past its deadline
             if((tt.rt[ridx].state == RT_RUNNING) && (now >=end_abs)){
-                tt.running_task_idx=-1;
-                tt.rt[ridx].state = RT_KILLED;
-
-                //do something to delete the task
+                //delete the task
                 //cooperative termination since it cannot be safely deleted from ISR coontext (tick hook)
                 //signal from scheduler inside vTTtickhook to task: kill request flag
-
                 tt_kill_set(ridx); //mark as killed: SAFE
+                tt.rt[ridx].state = RT_KILLED;
+                tt.running_task_idx=-1;
+                
 
             }
             else if (tt.rt[ridx].state == RT_DONE)
@@ -320,6 +321,7 @@ void vTT_TickHook(void) {
                 tt.rt[ridx].state = RT_INACTIVE;
                 tt.running_task_idx = -1;
             }
+
     }
 
     //Try to dispatch next HRT task for this subframe if due
@@ -344,7 +346,15 @@ void vTT_TickHook(void) {
             tt.running_task_idx = (int16_t)idx;
             tt.rt[idx].state = RT_RUNNING;
             tt_kill_clear(idx);//clear it from previous frame
-            xTaskResumeFromISR(tt.rt[idx].handle);
+            //context switch 
+            BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+            xHigherPriorityTaskWoken = xTaskResumeFromISR(tt.rt[idx].handle);
+            if (xHigherPriorityTaskWoken == pdTRUE) {
+                portYIELD_FROM_ISR();
+            }
+
+
+
             
 
         }
