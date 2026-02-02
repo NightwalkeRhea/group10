@@ -23,6 +23,8 @@
 /* TEMPORARY VALUE FOR STACK SIZE OF EACH TASK, TO BE CHANGED!*/ ///////////////////
 #define TT_HRT_STACK_WORDS 256
 #define TT_HRT_PRIORITY (configMAX_PRIORITIES)
+/* SRT tasks must always be preemptible by HRT */
+#define TT_SRT_PRIORITY (configMAX_PRIORITIES - 2)
 
 /* Cleanup task settings (deletes killed/done tasks outside ISR) 
 because it is forbidden to call vTaskDelete in ISR context*/
