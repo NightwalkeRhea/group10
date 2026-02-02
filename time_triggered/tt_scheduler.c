@@ -1,5 +1,6 @@
 #include "tt_scheduler.h"
 #include "FreeRTOS.h"
+#include "scheduler-log/tt_trace.h"
 #include "task.h"
 #include "tt_config.h"
 #include "tt_tasks.h"
@@ -68,6 +69,7 @@ typedef struct
     uint8_t current_subframe;
 
     int16_t running_task_idx; /* -1 if none */
+    uint8_t idle;
 } TT_Scheduler;
 
 /* =========================
@@ -81,9 +83,9 @@ static TT_TaskRt tt_rt[TT_MAX_TASKS]; // array of structs for each task at run t
 static uint16_t tt_task_param_idx[TT_MAX_TASKS];
 
 /* Cleanup task objects (static) */
-static StaticTask_t tt_cleanup_tcb;                               // tcb storage for that task
-static StackType_t tt_cleanup_stack[TT_CLEANUP_TASK_STACK_WORDS]; // stack buffer for that task
-static TaskHandle_t tt_cleanup_handle = NULL;                     // task handle
+// static StaticTask_t tt_cleanup_tcb;                               // tcb storage for that task
+// static StackType_t tt_cleanup_stack[TT_CLEANUP_TASK_STACK_WORDS]; // stack buffer for that task
+//  static TaskHandle_t tt_cleanup_handle = NULL;                     // task handle
 
 /* Pending deletions bitset (simple + deterministic) */
 static volatile uint32_t tt_kill_mask[(TT_MAX_TASKS + 31u) / 32u];
@@ -154,6 +156,7 @@ static uint16_t tt_id_from_handle(TaskHandle_t h)
         if (tt.rt[i].handle == h)
             return i;
     }
+    vTT_ErrorHook(TT_ERR_INVALID_HANDLE, 0u, xTaskGetTickCount());
     configASSERT(!"TT: handle not found");
     return 0;
 }
@@ -182,7 +185,8 @@ void vTT_MarkDone(uint16_t id)
 {
     tt_kill_clear(id);         // in case a kill was pending
     tt.rt[id].state = RT_DONE; // tells tick hook CPU is free
-    vTaskSuspend(NULL);        // suspend until next release
+    TT_TraceLog(TT_TRACE_TASK_END, id, 0u);
+    vTaskSuspend(NULL); // suspend until next release
 }
 
 void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
@@ -267,6 +271,7 @@ void vTT_Start(void)
     tt.major_start_tick = xTaskGetTickCount();
     tt.current_subframe = 0u;
     tt.running_task_idx = -1;
+    tt.idle = 1u;
 
     // not sure if necessary yet:
     // guarantee clean start in case configure isnt called before start
@@ -287,8 +292,11 @@ void vTT_TickHook(void)
     TickType_t sf_len = tt_subframe_ticks();
 
     // configuration error: tick rate too low for configured timing
-    configASSERT(major_len > 0);
-    configASSERT(sf_len > 0);
+    if (major_len == 0 || sf_len == 0)
+    {
+        vTT_ErrorHook(TT_ERR_CONFIG, 0u, now);
+        return;
+    }
 
     if (dt >= major_len)
     {
@@ -303,12 +311,18 @@ void vTT_TickHook(void)
             uint16_t ridx = (uint16_t)tt.running_task_idx;
             tt_kill_set(ridx);
             tt.rt[ridx].state = RT_KILLED;
+            TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, ridx, TT_TERM_FRAME_BOUNDARY);
             if (tt.cfg[ridx].type == TT_SRT)
             {
                 tt_srt_advance();
             }
         }
         tt.running_task_idx = -1;
+        if (tt.idle == 0u)
+        {
+            TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
+            tt.idle = 1u;
+        }
 
         for (uint8_t sfi = 0; sfi < TT_SUBFRAME_COUNT; sfi++)
         {
@@ -351,6 +365,8 @@ void vTT_TickHook(void)
                 // from ISR context (tick hook)
                 tt_kill_set(ridx); // mark as killed: SAFE
                 tt.rt[ridx].state = RT_KILLED;
+                TT_TraceLogFromISR(TT_TRACE_DEADLINE_MISS, ridx, (uint16_t)tt.rt[ridx].end_tick);
+                TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, ridx, 0u);
                 tt.running_task_idx = -1;
             }
         }
@@ -381,6 +397,7 @@ void vTT_TickHook(void)
             {
                 tt_kill_set(ridx);
                 tt.rt[ridx].state = RT_KILLED;
+                TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, ridx, TT_TERM_PREEMPTED_BY_HRT);
                 tt.running_task_idx = -1;
                 tt_srt_advance();
             }
@@ -396,6 +413,12 @@ void vTT_TickHook(void)
             tt.running_task_idx = (int16_t)idx;
             tt.rt[idx].state = RT_RUNNING;
             tt_kill_clear(idx); // clear it from previous frame
+            TT_TraceLogFromISR(TT_TRACE_TASK_START, idx, 0u);
+            if (tt.idle != 0u)
+            {
+                TT_TraceLogFromISR(TT_TRACE_IDLE_END, 0u, 0u);
+                tt.idle = 0u;
+            }
             // context switch
             BaseType_t xHigherPriorityTaskWoken = pdFALSE;
             xHigherPriorityTaskWoken = xTaskResumeFromISR(tt.rt[idx].handle);
@@ -421,6 +444,12 @@ void vTT_TickHook(void)
         tt.running_task_idx = (int16_t)idx;
         tt.rt[idx].state = RT_RUNNING;
         tt_kill_clear(idx);
+        TT_TraceLogFromISR(TT_TRACE_TASK_START, idx, 0u);
+        if (tt.idle != 0u)
+        {
+            TT_TraceLogFromISR(TT_TRACE_IDLE_END, 0u, 0u);
+            tt.idle = 0u;
+        }
 
         BaseType_t xHigherPriorityTaskWoken = pdFALSE;
         xHigherPriorityTaskWoken = xTaskResumeFromISR(tt.rt[idx].handle);
@@ -428,6 +457,11 @@ void vTT_TickHook(void)
         {
             portYIELD_FROM_ISR();
         }
+    }
+    else if (tt.running_task_idx < 0 && tt.idle == 0u)
+    {
+        TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
+        tt.idle = 1u;
     }
 }
 
