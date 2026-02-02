@@ -20,6 +20,9 @@
 #define TT_MAX_HRT_PER_SUBFRAME  (8u)
 #define TT_MAX_SRT               (16u)
 
+/* Trace buffer length (events) */
+#define TT_TRACE_LEN             (256u)
+
 /* TEMPORARY VALUE FOR STACK SIZE OF EACH TASK, TO BE CHANGED!*/ ///////////////////
 #define TT_HRT_STACK_WORDS 256
 #define TT_HRT_PRIORITY (configMAX_PRIORITIES)

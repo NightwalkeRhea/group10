@@ -15,9 +15,15 @@ typedef enum {
     TT_SRT = 1
 } TT_TaskType;
 
+typedef enum {
+    TT_ERR_CONFIG = 0,
+    TT_ERR_INVALID_HANDLE
+} TT_ErrorCode;
+
 uint16_t vTT_GetMyId(void);
 uint8_t  vTT_KillRequested(uint16_t id);
 void     vTT_MarkDone(uint16_t id);
+void     vTT_ErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick);
 
 
 /* “All scheduling parameters are defined here” */
