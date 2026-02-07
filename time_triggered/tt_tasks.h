@@ -1,11 +1,29 @@
+#ifndef TT_TASKS_H
+#define TT_TASKS_H
+
 #include "FreeRTOS.h"
 #include "task.h"
 
-void vTask1(void *arg); // Input Scan HRT
-void vTask2(void *arg); // Debounce HRT
-void vTask3(void *arg); // Local Processing HRT
-void vTask4(void *arg); // CAN RX HRT
-void vTask5(void *arg); // Body Logic HRT
-void vTask6(void *arg); // Output HRT
-void vTask7(void *arg); // Diagnostics SRT
-void vTask8(void *arg); // Logging SRT
+/* =========================
+ *  Time-triggered task set
+ *
+ *  Each task:
+ *   - executes once (single job)
+ *   - does NOT self-reschedule
+ *   - terminates at the end of execution
+ *   - is released by the TT scheduler
+ * ========================= */
+
+/* Hard Real-Time tasks */
+void vTask1_InputScan(void *arg);       // T1
+void vTask2_Debounce(void *arg);        // T2
+void vTask3_LocalProcessing(void *arg); // T3
+void vTask4_CANRX(void *arg);           // T4
+void vTask5_BodyLogic(void *arg);       // T5
+void vTask6_Output(void *arg);          // T6
+
+/* Soft Real-Time tasks */
+void vTask7_Diagnostics(void *arg); // T7
+void vTask8_Logging(void *arg);     // T8
+
+#endif /* TT_TASKS_H */

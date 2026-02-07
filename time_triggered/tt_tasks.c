@@ -1,88 +1,184 @@
-#include "FreeRTOS.h"
-#include "task.h"
+#include "tt_tasks.h"
 #include "tt_scheduler.h"
 
+/* =========================
+ * Shared memory (polled)
+ * ========================= */
 
-//just an example of 2 tasks to visualize better
-static const TT_TaskCfg tt_tasks[] = {
-    {
-        .task_name  = "T1",
-        .entry      = vTask1,
-        .arg        = NULL,
-        .type       = TT_HRT,
-        .subframe_id= 0,
-        .start_us   = 0,
-        .end_us     = 1000
-    },
-    {
-        .task_name  = "T2",
-        .entry      = vTask2,
-        .arg        = NULL,
-        .type       = TT_HRT,
-        .subframe_id= 0,
-        .start_us   = 1000,
-        .end_us     = 2000
-    },
-    
-};
+static uint8_t gpio_state[8];
+static uint8_t raw_inputs[8];
+static uint8_t filtered_inputs[8];
+static uint8_t local_requests[8];
 
-//example to implement cooperative deletion on a task (for tests)
-//random values
+static uint8_t can_rx_buffer[8];
+static uint8_t can_state[8];
+static uint8_t can_tx_buffer[8];
 
-void vTask1(void *arg)
+static uint8_t output_commands[8];
+static uint8_t diag_events[8];
+
+/* =========================
+ * WCET simulation helper
+ * ========================= */
+
+static void busy_wait(uint32_t loops)
 {
-    (void)arg;
-
-    vTaskSuspend(NULL); // wait for first release
-
-    for (;;)
+    for (volatile uint32_t i = 0; i < loops; i++)
     {
-        uint16_t my_id = vTT_GetMyId();
-
-        for (volatile uint32_t k = 0; k < 50000u; k++)
-        {
-            if (vTT_KillRequested(my_id))
-            {
-                // terminate cooperatively on deadline miss
-                vTT_MarkDone(my_id);
-            }
-        }
-
-        vTT_MarkDoneAndPark(my_id);
+        __asm volatile("nop");
     }
 }
 
+/* =========================
+ * Hard Real-Time tasks
+ * ========================= */
 
-void vTask2(void *arg)
+/* T1 — Digital Input Scan */
+void vTask1_InputScan(void *arg)
 {
     (void)arg;
+    uint16_t id = vTT_GetMyId();
 
-    vTaskSuspend(NULL); // wait for first release
-
-    for (;;)
+    /* Simulate GPIO polling */
+    for (uint8_t i = 0; i < 8; i++)
     {
-        uint16_t my_id = vTT_GetMyId();
-
-        for (volatile uint32_t k = 0; k < 50000u; k++)
-        {
-            if (vTT_KillRequested(my_id))
-            {
-                // terminate cooperatively on deadline miss
-                vTT_MarkDone(my_id);
-            }
-        }
-
-        vTT_MarkDoneAndPark(my_id);
+        raw_inputs[i] = gpio_state[i];
     }
+
+    busy_wait(8000u); /* ~0.8 ms WCET */
+
+    if (vTT_KillRequested(id))
+        vTT_MarkDoneAndPark(id);
+
+    vTT_MarkDoneAndPark(id); /* <<< TERMINATES */
 }
-void vTask3(void *arg) { }
-void vTask4(void *arg) { }
-void vTask5(void *arg) { }
-void vTask6(void *arg) { }
-void vTask7(void *arg) { }
-void vTask8(void *arg) { }
 
+/* T2 — Debounce & Filtering */
+void vTask2_Debounce(void *arg)
+{
+    (void)arg;
+    uint16_t id = vTT_GetMyId();
 
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        filtered_inputs[i] = (raw_inputs[i] != 0u);
+    }
 
+    busy_wait(10000u); /* ~1.0 ms */
 
+    if (vTT_KillRequested(id))
+        vTT_MarkDoneAndPark(id);
 
+    vTT_MarkDoneAndPark(id);
+}
+
+/* T3 — Local Input Processing */
+void vTask3_LocalProcessing(void *arg)
+{
+    (void)arg;
+    uint16_t id = vTT_GetMyId();
+
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        local_requests[i] = filtered_inputs[i];
+    }
+
+    busy_wait(12000u); /* ~1.2 ms */
+
+    if (vTT_KillRequested(id))
+        vTT_MarkDoneAndPark(id);
+
+    vTT_MarkDoneAndPark(id);
+}
+
+/* T4 — CAN RX Processing */
+void vTask4_CANRX(void *arg)
+{
+    (void)arg;
+    uint16_t id = vTT_GetMyId();
+
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        can_state[i] = can_rx_buffer[i];
+    }
+
+    busy_wait(10000u); /* 0.8–1.5 ms */
+
+    if (vTT_KillRequested(id))
+        vTT_MarkDoneAndPark(id);
+
+    vTT_MarkDoneAndPark(id);
+}
+
+/* T5 — Body Logic */
+void vTask5_BodyLogic(void *arg)
+{
+    (void)arg;
+    uint16_t id = vTT_GetMyId();
+
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        output_commands[i] = local_requests[i] | can_state[i];
+    }
+
+    busy_wait(15000u); /* ~1.5 ms */
+
+    if (vTT_KillRequested(id))
+        vTT_MarkDoneAndPark(id);
+
+    vTT_MarkDoneAndPark(id);
+}
+
+/* T6 — Output & Actuation */
+void vTask6_Output(void *arg)
+{
+    (void)arg;
+    uint16_t id = vTT_GetMyId();
+
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        can_tx_buffer[i] = output_commands[i];
+    }
+
+    busy_wait(10000u); /* ~1.0 ms */
+
+    if (vTT_KillRequested(id))
+        vTT_MarkDoneAndPark(id);
+
+    vTT_MarkDoneAndPark(id);
+}
+
+/* =========================
+ * Soft Real-Time tasks
+ * ========================= */
+
+/* T7 — Diagnostics */
+void vTask7_Diagnostics(void *arg)
+{
+    (void)arg;
+    uint16_t id = vTT_GetMyId();
+
+    diag_events[0]++;
+
+    busy_wait(8000u); /* ~0.8 ms */
+
+    if (vTT_KillRequested(id))
+        vTT_MarkDoneAndPark(id);
+
+    vTT_MarkDoneAndPark(id);
+}
+
+/* T8 — Event Logging */
+void vTask8_Logging(void *arg)
+{
+    (void)arg;
+    uint16_t id = vTT_GetMyId();
+
+    /* Simulated logging */
+    busy_wait(10000u); /* ~1.0 ms */
+
+    if (vTT_KillRequested(id))
+        vTT_MarkDoneAndPark(id);
+
+    vTT_MarkDoneAndPark(id);
+}
