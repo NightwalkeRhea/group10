@@ -1,0 +1,7 @@
+index,name,type,subframe_id,start_us,end_us,wcet_us,order,slot_us
+0,TaskInputScan,HRT,0,0,3000,1500,-1,3000
+1,TaskDebounce,HRT,0,3000,7000,2500,-1,4000
+2,TaskCanRx,HRT,1,10000,14000,2000,-1,4000
+3,TaskBodyLogic,HRT,2,22000,26000,1800,-1,4000
+4,TaskDiagnostics,SRT,0,0,0,3000,0,0
+5,TaskLogging,SRT,0,0,0,4000,1,0

@@ -1,0 +1,28 @@
+Timeline Configuration Report
+============================
+Status: PASS
+
+Input summary
+- tick_hz: 1000
+- major_frame_us: 50000
+- subframe_count: 5
+- subframe_us: 10000
+- task_count: 6
+
+Schedulability summary
+- HRT wcet sum: 7800 us (15.60% of major frame)
+- SRT wcet sum: 7000 us
+- Total wcet sum: 14800 us (29.60% of major frame)
+- Slack available for SRT: 42200 us
+- Max release quantization jitter: 0.000 ticks
+
+Checks
+- Release jitter target <= 1 tick: PASS
+- HRT window overlap check: PASS
+- HRT slot fit check: PASS
+
+Integration TODO
+- TODO: Include App/generated/tt_generated_schedule.c in App/Makefile SOURCE_FILES.
+- TODO: Ensure each generated task entry symbol exists in your App or time_triggered sources.
+- TODO: Call vGeneratedConfigureScheduler() before vTT_Start().
+- TODO: If needed, copy TT_GENERATED_* macros into time_triggered/tt_config.h.

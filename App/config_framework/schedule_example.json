@@ -1,0 +1,57 @@
+{
+  "tick_hz": 1000,
+  "major_frame_us": 50000,
+  "subframe_count": 5,
+  "tasks": [
+    {
+      "name": "TaskInputScan",
+      "entry": "vTask1",
+      "type": "HRT",
+      "subframe_id": 0,
+      "start_us": 0,
+      "end_us": 3000,
+      "wcet_us": 1500
+    },
+    {
+      "name": "TaskDebounce",
+      "entry": "vTask2",
+      "type": "HRT",
+      "subframe_id": 0,
+      "start_us": 3000,
+      "end_us": 7000,
+      "wcet_us": 2500
+    },
+    {
+      "name": "TaskCanRx",
+      "entry": "vTask4",
+      "type": "HRT",
+      "subframe_id": 1,
+      "start_us": 10000,
+      "end_us": 14000,
+      "wcet_us": 2000
+    },
+    {
+      "name": "TaskBodyLogic",
+      "entry": "vTask5",
+      "type": "HRT",
+      "subframe_id": 2,
+      "start_us": 22000,
+      "end_us": 26000,
+      "wcet_us": 1800
+    },
+    {
+      "name": "TaskDiagnostics",
+      "entry": "vTask7",
+      "type": "SRT",
+      "order": 0,
+      "wcet_us": 3000
+    },
+    {
+      "name": "TaskLogging",
+      "entry": "vTask8",
+      "type": "SRT",
+      "order": 1,
+      "wcet_us": 4000
+    }
+  ]
+}

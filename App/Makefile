@@ -51,7 +51,7 @@ SOURCE_FILES += $(KERNEL_DIR)/portable/GCC/ARM_CM3/port.c
 INCLUDE_DIRS += -I$(APP_DIR)
 VPATH += $(APP_DIR)
 
-SOURCE_FILES += timeline_comm.c
+SOURCE_FILES += $(KERNEL_DIR)/timeline_comm.c
 SOURCE_FILES += test_timeline_comm.c
 
 #
@@ -179,5 +179,4 @@ clean:
 print-%  : ; @echo $* = $($*)
 
 .PHONY: all clean
-
 
