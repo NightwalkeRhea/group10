@@ -121,12 +121,16 @@ static TimerHandle_t xTimer = NULL;
 static void vTimelineCommTestTask(void *pvParameters);
 /*-----------------------------------------------------------*/
 extern int iTimelineCommRunTests(void);
+extern int iTTSchedulerRunTests( void );
 
 static void vTimelineCommTestTask(void *pvParameters){
     (void) pvParameters;
 
     int rc = iTimelineCommRunTests();
     configASSERT(rc == 0);
+
+    rc = iTTSchedulerRunTests();
+    configASSERT( rc == 0 );
 
     for ( ;; ){
         vTaskDelay(pdMS_TO_TICKS(1000));
