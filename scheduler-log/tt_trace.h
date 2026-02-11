@@ -3,7 +3,7 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
-#include "time_triggered/tt_config.h"
+#include "tt_config.h"
 #include <stdint.h>
 
 typedef enum
@@ -18,8 +18,10 @@ typedef enum
 
 typedef enum
 {
+    TT_TERM_NONE = 0u,
     TT_TERM_FRAME_BOUNDARY = 1u,
-    TT_TERM_PREEMPTED_BY_HRT = 2u
+    TT_TERM_PREEMPTED_BY_HRT = 2u,
+    TT_TERM_DEADLINE_MISS = 3u
 } TT_TerminationReason;
 
 typedef struct

@@ -1,5 +1,7 @@
 #include "tt_scheduler.h"
 #include "tt_config.h"
+#include "tt_error_handling.h"
+#include "tt_trace.h"
 
 #include "FreeRTOS.h"
 #include "projdefs.h"
@@ -10,14 +12,14 @@
 /* =========================
  *  Trace hooks (keep your module if you have it)
  * ========================= */
-__attribute__((weak)) void TT_TraceLog(TT_TraceEvent ev, uint16_t task_id, uint16_t info)
+__attribute__((weak)) void TT_TraceLog(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
     (void)info;
 }
 
-__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEvent ev, uint16_t task_id, uint16_t info)
+__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
@@ -81,6 +83,7 @@ typedef struct
 
     int16_t running_task_idx; /* -1 if none */
     uint8_t idle;
+    uint8_t configured;
 } TT_Scheduler;
 
 /* =========================
@@ -88,6 +91,8 @@ typedef struct
  * ========================= */
 static TT_Scheduler tt;
 static TT_TaskRt tt_rt[TT_MAX_TASKS];
+static StaticTask_t tt_task_tcbs[TT_MAX_TASKS];
+static StackType_t tt_task_stacks[TT_MAX_TASKS][TT_TASK_STACK_WORDS];
 
 /* Pending terminations bitset (set in ISR, executed by cleanup task) */
 static volatile uint32_t tt_kill_mask[(TT_MAX_TASKS + 31u) / 32u];
@@ -108,6 +113,17 @@ static TickType_t tt_us_to_ticks(uint32_t us)
 
 static TickType_t tt_major_ticks(void) { return tt_us_to_ticks(TT_MAJOR_US); }
 static TickType_t tt_subframe_ticks(void) { return tt_us_to_ticks(TT_SUBFRAME_US); }
+
+static BaseType_t tt_fail_cfg(TT_ErrorCode code, uint16_t task_id, TT_ErrorCode *out_error)
+{
+    if (out_error != NULL)
+    {
+        *out_error = code;
+    }
+
+    vTT_ErrorHook(code, task_id, xTaskGetTickCount());
+    return pdFAIL;
+}
 
 static void tt_sort_subframe_list(uint8_t sf)
 {
@@ -148,7 +164,6 @@ static uint16_t tt_id_from_handle(TaskHandle_t h)
             return i;
     }
     vTT_ErrorHook(TT_ERR_INVALID_HANDLE, 0u, xTaskGetTickCount());
-    configASSERT(!"TT: handle not found");
     return 0;
 }
 
@@ -160,6 +175,20 @@ static inline void tt_srt_advance(void)
         return;
     }
     tt.srt.srt_pos = (uint8_t)((tt.srt.srt_pos + 1u) % tt.srt.count);
+}
+
+static BaseType_t tt_spawn_task(uint16_t idx, UBaseType_t priority)
+{
+    TaskHandle_t h;
+
+    h = xTaskCreateStatic(tt.cfg[idx].entry, tt.cfg[idx].task_name, TT_TASK_STACK_WORDS, tt.cfg[idx].arg, priority, tt_task_stacks[idx], &tt_task_tcbs[idx]);
+    if (h == NULL)
+    {
+        return pdFAIL;
+    }
+
+    tt.rt[idx].handle = h;
+    return pdPASS;
 }
 
 /* =========================
@@ -228,12 +257,53 @@ static void vTT_CleanupTask(void *arg)
 /* =========================
  * Configure scheduler
  * ========================= */
-void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
+BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_ErrorCode *out_error)
 {
-    configASSERT(cfg != NULL);
-    configASSERT(task_count > 0);
-    configASSERT(task_count <= TT_MAX_TASKS);
-    configASSERT(TT_SUBFRAME_COUNT > 0);
+    uint8_t hrt_count_per_sf[TT_SUBFRAME_COUNT];
+
+    if (out_error != NULL)
+    {
+        *out_error = TT_ERR_NONE;
+    }
+
+    if (cfg == NULL)
+    {
+        return tt_fail_cfg(TT_ERR_CFG_NULL, 0u, out_error);
+    }
+
+    if ((task_count == 0u) || (task_count > TT_MAX_TASKS))
+    {
+        return tt_fail_cfg(TT_ERR_CFG_TASK_COUNT, 0u, out_error);
+    }
+
+    memset(hrt_count_per_sf, 0, sizeof(hrt_count_per_sf));
+
+    for (uint16_t i = 0u; i < task_count; i++)
+    {
+        if (cfg[i].type == TT_HRT)
+        {
+            if (cfg[i].subframe_id >= TT_SUBFRAME_COUNT)
+            {
+                return tt_fail_cfg(TT_ERR_CFG_SUBFRAME_ID, i, out_error);
+            }
+
+            if (cfg[i].end_us <= cfg[i].start_us)
+            {
+                return tt_fail_cfg(TT_ERR_CFG_TIME_ORDER, i, out_error);
+            }
+
+            if (cfg[i].end_us > TT_MAJOR_US)
+            {
+                return tt_fail_cfg(TT_ERR_CFG_TIME_BOUNDS, i, out_error);
+            }
+
+            hrt_count_per_sf[cfg[i].subframe_id]++;
+            if (hrt_count_per_sf[cfg[i].subframe_id] > TT_MAX_HRT_PER_SUBFRAME)
+            {
+                return tt_fail_cfg(TT_ERR_CFG_TOO_MANY_HRT_IN_SUBFRAME, i, out_error);
+            }
+        }
+    }
 
     memset(&tt, 0, sizeof(tt));
     memset(tt_rt, 0, sizeof(tt_rt));
@@ -255,15 +325,15 @@ void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
 
         if (cfg[i].type == TT_HRT)
         {
-            configASSERT(cfg[i].subframe_id < TT_SUBFRAME_COUNT);
-
             TT_SubframeHrtList *L = &tt.table.hrt[cfg[i].subframe_id];
-            configASSERT(L->count < TT_MAX_HRT_PER_SUBFRAME);
             L->task_idx[L->count++] = (uint8_t)i;
         }
         else
         {
-            configASSERT(tt.srt.count < TT_MAX_SRT);
+            if (tt.srt.count >= TT_MAX_SRT)
+            {
+                return tt_fail_cfg(TT_ERR_CFG_TOO_MANY_SRT, i, out_error);
+            }
             tt.srt.task_idx[tt.srt.count++] = (uint8_t)i;
         }
     }
@@ -276,6 +346,13 @@ void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
     }
 
     tt.srt.srt_pos = 0u;
+    tt.configured = 1u;
+    return pdPASS;
+}
+
+void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
+{
+    (void)xTT_ConfigureScheduler(cfg, task_count, NULL);
 }
 
 /* =========================
@@ -283,6 +360,12 @@ void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
  * ========================= */
 void vTT_Start(void)
 {
+    if (tt.configured == 0u)
+    {
+        vTT_ErrorHook(TT_ERR_RT_NOT_CONFIGURED, 0u, xTaskGetTickCount());
+        return;
+    }
+
     /* <<< NEW: create cleanup task once */
     if (tt_cleanup_handle == NULL)
     {
@@ -313,13 +396,20 @@ void vTT_Start(void)
 void vTT_TickHook(void)
 {
     TickType_t now = xTaskGetTickCountFromISR();
+
+    if (tt.configured == 0u)
+    {
+        vTT_ErrorHook(TT_ERR_RT_NOT_CONFIGURED, 0u, now);
+        return;
+    }
+
     TickType_t dt = now - tt.major_start_tick;
     TickType_t major_len = tt_major_ticks();
     TickType_t sf_len = tt_subframe_ticks();
 
     if (major_len == 0u || sf_len == 0u)
     {
-        vTT_ErrorHook(TT_ERR_CONFIG, 0u, now);
+        vTT_ErrorHook(TT_ERR_CFG_TIME_BOUNDS, 0u, now);
         return;
     }
 
@@ -375,6 +465,7 @@ void vTT_TickHook(void)
                 tt.rt[ridx].state = RT_KILLED;
                 TT_TraceLogFromISR(TT_TRACE_DEADLINE_MISS, ridx, (uint16_t)tt.rt[ridx].end_tick);
                 TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, ridx, TT_TERM_DEADLINE_MISS);
+                vTT_ErrorHook(TT_ERR_RT_DEADLINE_MISS, ridx, now);
                 tt.running_task_idx = -1;
             }
         }
@@ -416,18 +507,9 @@ void vTT_TickHook(void)
         {
             tt.cursor.next_hrt_pos[sf] = (uint8_t)(pos + 1u);
 
-            /* <<< NEW: spawn task instance at release */
             UBaseType_t prio = TT_HRT_PRIORITY;
             BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-
-            /* Create dynamically or statically? Requirement wants determinism.
-               For now we use dynamic create but bounded by TT_MAX_TASKS.
-               If you want fully static, we need per-task pools of TCB/stack per release. */
-
-            BaseType_t ok =
-                xTaskCreate(tt.cfg[idx].entry, tt.cfg[idx].task_name, TT_TASK_STACK_WORDS,
-                            tt.cfg[idx].arg, prio, &tt.rt[idx].handle);
-
+            BaseType_t ok = tt_spawn_task(idx, prio);
             configASSERT(ok == pdPASS);
 
             tt.running_task_idx = (int16_t)idx;
@@ -457,8 +539,7 @@ void vTT_TickHook(void)
         if (tt.rt[idx].state == RT_KILLED)
             return;
 
-        BaseType_t ok = xTaskCreate(tt.cfg[idx].entry, tt.cfg[idx].task_name, TT_TASK_STACK_WORDS,
-                                    tt.cfg[idx].arg, TT_SRT_PRIORITY, &tt.rt[idx].handle);
+        BaseType_t ok = tt_spawn_task(idx, TT_SRT_PRIORITY);
         configASSERT(ok == pdPASS);
 
         tt.running_task_idx = (int16_t)idx;
