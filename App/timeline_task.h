@@ -127,5 +127,3 @@
                                                StaticTask_t * const pxTaskBuffer,
                                                UBaseType_t uxCoreAffinityMask ) PRIVILEGED_FUNCTION;
 #endif
-
-tt.cfg[i]->pxTaskHandle = xTaskCreateStatic(tt.cfg[i].name, entry, ....)

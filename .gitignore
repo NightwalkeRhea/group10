@@ -29,5 +29,9 @@
 
 core
 core.*
-
+*.txt
+*.csv
+*.err
 .vscode/*
+tests/tt_tests
+

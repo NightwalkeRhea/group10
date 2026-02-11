@@ -1,5 +1,6 @@
 OUTPUT_DIR := ./output
 IMAGE := $(OUTPUT_DIR)/RTOSDemo.out
+SHELL := /bin/bash
 
 # Paths relative to App/
 APP_DIR := .
@@ -21,6 +22,10 @@ QEMU ?= qemu-system-arm
 
 LINKER_SCRIPT := $(DEMO_BUILD_DIR)/mps2_m3.ld
 QEMU_ARGS := -machine mps2-an385 -cpu cortex-m3 -kernel $(IMAGE) -monitor none -nographic -serial stdio
+TEST_TIMEOUT ?= 20
+TEST_LOG := $(OUTPUT_DIR)/qemu_test.log
+TEST_ERR := $(OUTPUT_DIR)/qemu_test.err
+QEMU_TEST_ARGS := -machine mps2-an385 -cpu cortex-m3 -kernel $(IMAGE) -monitor none -nographic -serial file:$(abspath $(TEST_LOG))
 
 ifeq ($(PICOLIBC),1)
     CFLAGS += --specs=picolibc.specs -DPICOLIBC_INTEGER_PRINTF_SCANF
@@ -74,9 +79,11 @@ SOURCE_FILES += $(DEMO_BUILD_DIR)/printf-stdarg.c
 # Your App/ communication code and tests that run on target.
 SOURCE_FILES += $(APP_DIR)/timeline_comm.c
 SOURCE_FILES += $(APP_DIR)/test_timeline_comm.c
+SOURCE_FILES += $(APP_DIR)/test_tt_scheduler_qemu.c
 
 # Timeline scheduler and trace modules.
 SOURCE_FILES += $(TT_DIR)/tt_scheduler.c
+SOURCE_FILES += $(TT_DIR)/tt_error_handling.c
 SOURCE_FILES += $(TRACE_DIR)/tt_trace.c
 
 # Percepio TraceRecorder files used by demo main.c.
@@ -123,6 +130,46 @@ run: $(IMAGE)
 run-gdb: $(IMAGE)
 	$(QEMU) $(QEMU_ARGS) -s -S
 
+test-qemu: $(IMAGE)
+	@mkdir -p $(OUTPUT_DIR)
+	@rm -f $(TEST_LOG) $(TEST_ERR)
+	@echo "Running QEMU tests (timeout=$(TEST_TIMEOUT)s, qemu=$(QEMU))"
+	@status=0; \
+	timeout $(TEST_TIMEOUT)s $(QEMU) $(QEMU_TEST_ARGS) > $(TEST_ERR) 2>&1 || status=$$?; \
+	log_bytes=$$(wc -c < $(TEST_LOG) 2>/dev/null || echo 0); \
+	err_bytes=$$(wc -c < $(TEST_ERR) 2>/dev/null || echo 0); \
+	if [ "$$log_bytes" -gt 0 ]; then \
+		cat $(TEST_LOG); \
+	fi; \
+	if [ $$status -ne 0 ] && [ $$status -ne 124 ]; then \
+		echo "QEMU exited with error $$status"; \
+		if [ "$$err_bytes" -gt 0 ]; then \
+			echo "--- qemu stderr ---"; \
+			cat $(TEST_ERR); \
+		fi; \
+		if [ "$$log_bytes" -eq 0 ]; then \
+			echo "qemu_test.log is empty (no output captured)."; \
+		fi; \
+		exit $$status; \
+	fi; \
+	if [ "$$log_bytes" -eq 0 ]; then \
+		echo "QEMU tests: FAIL (empty log; no runtime output captured)"; \
+		if [ "$$err_bytes" -gt 0 ]; then \
+			echo "--- qemu stderr ---"; \
+			cat $(TEST_ERR); \
+		fi; \
+		echo "Hint: check TEST_TIMEOUT, QEMU path, and serial settings."; \
+		exit 1; \
+	fi; \
+	if grep -q "ALL TESTS: PASS" $(TEST_LOG) && \
+	   grep -q "TT SCHED TESTS: PASS" $(TEST_LOG) && \
+	   ! grep -q "FAIL" $(TEST_LOG); then \
+		echo "QEMU tests: PASS"; \
+		exit 0; \
+	fi; \
+	echo "QEMU tests: FAIL (see $(TEST_LOG))"; \
+	exit 1
+
 $(OUTPUT_DIR):
 	mkdir -p $(OUTPUT_DIR)
 
@@ -138,7 +185,7 @@ $(IMAGE): $(LINKER_SCRIPT) $(OBJS) Makefile
 	$(SIZE) $(IMAGE)
 
 test-host:
-	$(MAKE) -C $(PROJECT_ROOT)/tests
+	$(MAKE) -C $(PROJECT_ROOT)/tests legacy-host ENABLE_LEGACY_FAKE=1
 
 clean:
 	rm -f $(IMAGE) $(OUTPUT_DIR)/RTOSDemo.map $(OUTPUT_DIR)/*.o $(OUTPUT_DIR)/*.d
@@ -148,4 +195,4 @@ print-%:
 
 -include $(DEPS)
 
-.PHONY: all build run run-gdb clean print-% test-host
+.PHONY: all build run run-gdb test-qemu clean print-% test-host

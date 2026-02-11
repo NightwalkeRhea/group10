@@ -62,7 +62,13 @@ void vTT_MarkDoneAndPark(uint16_t id);
  *  Scheduler lifecycle API
  * ========================= */
 BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_ErrorCode *out_error);
-
+static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
+                                         const char *const pcName,
+                                         const uint32_t ulStackDepth,
+                                         void *const pvParameters,
+                                         TT_TaskType type,
+                                         StackType_t *const puxStackBuffer,
+                                         StaticTask_t *const pxTaskBuffer);
 /* wrapper*/
 void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count);
 
