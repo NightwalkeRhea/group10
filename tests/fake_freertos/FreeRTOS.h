@@ -3,18 +3,20 @@
 
 #include <stdint.h>
 #include <assert.h>
+#include "FreeRTOSConfig.h"
+#include "projdefs.h"
 
-#define configTICK_RATE_HZ 1000u
+
 #define configMAX_PRIORITIES 8u
 
 #define pdFALSE 0
 #define pdTRUE 1
 
+
+
 typedef uint32_t TickType_t;
 typedef int32_t BaseType_t;
 typedef uint32_t UBaseType_t;
-
-#define configASSERT(x) assert((x))
 
 #define taskENTER_CRITICAL()
 #define taskEXIT_CRITICAL()

@@ -36,3 +36,36 @@ TaskHandle_t xTaskCreateStatic(TaskFunction_t pxTaskCode,
     next += 0x10;
     return h;
 }
+
+BaseType_t xTaskCreate(TaskFunction_t pxTaskCode,
+                       const char * const pcName,
+                       const uint16_t usStackDepth,
+                       void * const pvParameters,
+                       UBaseType_t uxPriority,
+                       TaskHandle_t * const pxCreatedTask)
+{
+    (void)pxTaskCode;
+    (void)pcName;
+    (void)usStackDepth;
+    (void)pvParameters;
+    (void)uxPriority;
+
+    if (pxCreatedTask != NULL)
+    {
+        static uintptr_t next = 0x200;
+        *pxCreatedTask = (TaskHandle_t)next;
+        next += 0x10;
+    }
+    return pdPASS;
+}
+
+void vTaskDelete(TaskHandle_t handle)
+{
+    (void)handle;
+}
+
+void vTaskDelay(const TickType_t ticks)
+{
+    (void)ticks;
+}
+
