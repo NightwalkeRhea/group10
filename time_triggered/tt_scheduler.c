@@ -19,6 +19,7 @@ __attribute__((weak)) void TT_TraceLog(TT_TraceEventType ev, uint16_t task_id, u
 }
 
 __attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
+__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
@@ -120,10 +121,7 @@ static StackType_t tt_task_stacks[TT_MAX_TASKS][TT_TASK_STACK_WORDS];
 /* Pending terminations bitset (set in ISR, executed by cleanup task) */
 static volatile uint32_t tt_kill_mask[(TT_MAX_TASKS + 31u) / 32u];
 
-/* <<< NEW: cleanup task objects (static) */
-static StaticTask_t tt_cleanup_tcb;
-static StackType_t tt_cleanup_stack[TT_CLEANUP_TASK_STACK_WORDS];
-static TaskHandle_t tt_cleanup_handle = NULL;
+
 
 /* Trace drain task objects (static for deterministic allocation). */
 static StaticTask_t tt_trace_drain_tcb;
@@ -195,6 +193,7 @@ static uint16_t tt_id_from_handle(TaskHandle_t h)
     return 0;
 }
 
+/* advance SRT */
 static inline void tt_srt_advance(void)
 {
     if (tt.srt.count == 0u)
@@ -213,11 +212,45 @@ static void prvTTTraceSink(const TT_TraceEvent *event, void *context)
     vTT_TraceEmit(event);
 }
 
-static BaseType_t tt_spawn_task(uint16_t idx, UBaseType_t priority)
+static BaseType_t tt_spawn_task(uint16_t idx, UBaseType_t priority);
+/* wrapper to create task statically using TT task type -> FreeRTOS priority mapping. */
+static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
+                                         const char *const pcName,
+                                         const uint32_t ulStackDepth,
+                                         void *const pvParameters,
+                                         TT_TaskType type,
+                                         StackType_t *const puxStackBuffer,
+                                         StaticTask_t *const pxTaskBuffer)
+{
+    UBaseType_t uxPriority;
+    if (type == TT_HRT){
+        uxPriority = TT_HRT_PRIORITY;
+    }
+    else{
+        uxPriority = TT_SRT_PRIORITY;
+    }
+
+    return xTaskCreateStatic(pxTaskCode,
+                             pcName,
+                             ulStackDepth,
+                             pvParameters,
+                             uxPriority,
+                             puxStackBuffer,
+                             pxTaskBuffer);
+}
+
+/* Spawn one TT task instance. */
+static BaseType_t tt_spawn_task(uint16_t idx, TT_TaskType type)
 {
     TaskHandle_t h;
 
-    h = xTaskCreateStatic(tt.cfg[idx].entry, tt.cfg[idx].task_name, TT_TASK_STACK_WORDS, tt.cfg[idx].arg, priority, tt_task_stacks[idx], &tt_task_tcbs[idx]);
+    h = xTT_CreateTaskStatic(tt.cfg[idx].entry,
+                             tt.cfg[idx].task_name,
+                             TT_TASK_STACK_WORDS,
+                             tt.cfg[idx].arg,
+                             type,
+                             tt_task_stacks[idx],
+                             &tt_task_tcbs[idx]);
     if (h == NULL)
     {
         return pdFAIL;
@@ -246,53 +279,10 @@ void vTT_MarkDone(uint16_t id)
 void vTT_MarkDoneAndPark(uint16_t id)
 {
     vTT_MarkDone(id);
-
-    /* This task self-terminates. Clear the runtime handle so cleanup task
-     * does not attempt a second delete on the same task object. */
-    tt.rt[id].handle = NULL;
-    vTaskDelete(NULL); /* task terminates */ // <<< CHANGED
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 }
 
-/* =========================
- * <<< NEW: Cleanup task
- * Deletes tasks that were marked killed/done from ISR context safely.
- * ========================= */
-static void vTT_CleanupTask(void *arg)
-{
-    (void)arg;
 
-    for (;;)
-    {
-        /* Scan kill mask deterministically */
-        for (uint16_t i = 0; i < tt.task_count; i++)
-        {
-            if (tt_kill_is_set(i))
-            {
-                TaskHandle_t h = tt.rt[i].handle;
-                if (h != NULL)
-                {
-                    /* Suspend first to stop it ASAP, then delete */
-                    vTaskSuspend(h);
-                    vTaskDelete(h);
-                }
-
-                tt.rt[i].handle = NULL;
-                tt.rt[i].state = RT_INACTIVE;
-                tt_kill_clear(i);
-            }
-            else if (tt.rt[i].state == RT_DONE && tt.rt[i].handle != NULL)
-            {
-                /* If a task forgot to self-delete, cleanup it */
-                vTaskDelete(tt.rt[i].handle);
-                tt.rt[i].handle = NULL;
-                tt.rt[i].state = RT_INACTIVE;
-            }
-        }
-
-        /* Sleep to reduce overhead; tick jitter requirement still ok */
-        vTaskDelay(1);
-    }
-}
 
 /* =========================
  * Configure scheduler
@@ -406,15 +396,13 @@ void vTT_Start(void)
         return;
     }
 
-    /* <<< NEW: create cleanup task once */
-    if (tt_cleanup_handle == NULL)
-    {
-        tt_cleanup_handle =
-            xTaskCreateStatic(vTT_CleanupTask, "TT_CLEAN", TT_CLEANUP_TASK_STACK_WORDS, NULL,
-                              TT_CLEANUP_PRIORITY, tt_cleanup_stack, &tt_cleanup_tcb);
-        configASSERT(tt_cleanup_handle != NULL);
+    // spawn all tasks here and suspend them
+    for (int i=0; i<tt.task_count; i++){
+        tt_spawn_task(i,tt.cfg[i].type);
+        configASSERT(tt.rt[i].handle !=NULL);
+        tt.rt[i].state = RT_INACTIVE;
+        
     }
-
     /* Create trace drain task once.
      * The scheduler writes events into an in-memory ring; this task drains
      * the ring periodically and forwards records via vTT_TraceEmit(). */
@@ -546,6 +534,7 @@ void vTT_TickHook(void)
         if (now >= start_abs && tt.running_task_idx >= 0)
         {
             uint16_t ridx = (uint16_t)tt.running_task_idx;
+            
             if (tt.cfg[ridx].type == TT_SRT)
             {
                 tt_kill_set(ridx);
@@ -561,9 +550,8 @@ void vTT_TickHook(void)
         {
             tt.cursor.next_hrt_pos[sf] = (uint8_t)(pos + 1u);
 
-            UBaseType_t prio = TT_HRT_PRIORITY;
             BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-            BaseType_t ok = tt_spawn_task(idx, prio);
+            BaseType_t ok = tt_spawn_task(idx, TT_HRT);
             configASSERT(ok == pdPASS);
 
             tt.running_task_idx = (int16_t)idx;
@@ -580,7 +568,7 @@ void vTT_TickHook(void)
             /* Force immediate switch if needed */
             (void)xHigherPriorityTaskWoken;
             /* In tick hook context, request a context switch after dispatch. */
-            portYIELD_FROM_ISR(pdTRUE);
+            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
             return;
         }
     }
@@ -593,7 +581,7 @@ void vTT_TickHook(void)
         if (tt.rt[idx].state == RT_KILLED)
             return;
 
-        BaseType_t ok = tt_spawn_task(idx, TT_SRT_PRIORITY);
+        BaseType_t ok = tt_spawn_task(idx, TT_SRT);
         configASSERT(ok == pdPASS);
 
         tt.running_task_idx = (int16_t)idx;
@@ -607,7 +595,8 @@ void vTT_TickHook(void)
             tt.idle = 0u;
         }
 
-        portYIELD_FROM_ISR(pdTRUE);
+        BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
     else if (tt.running_task_idx < 0 && tt.idle == 0u)
     {
