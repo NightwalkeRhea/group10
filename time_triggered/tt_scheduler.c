@@ -242,6 +242,36 @@ static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
                              pxTaskBuffer);
 }
 
+<<<<<<< Updated upstream
+=======
+static BaseType_t tt_spawn_task(uint16_t idx, UBaseType_t priority)
+/* wrapper to create task statically using TT task type -> FreeRTOS priority mapping. */
+static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
+                                         const char *const pcName,
+                                         const uint32_t ulStackDepth,
+                                         void *const pvParameters,
+                                         TT_TaskType type,
+                                         StackType_t *const puxStackBuffer,
+                                         StaticTask_t *const pxTaskBuffer)
+{
+    UBaseType_t uxPriority;
+    if (type == TT_HRT){
+        uxPriority = TT_HRT_PRIORITY;
+    }
+    else{
+        uxPriority = TT_SRT_PRIORITY;
+    }
+
+    return xTaskCreateStatic(pxTaskCode,
+                             pcName,
+                             ulStackDepth,
+                             pvParameters,
+                             uxPriority,
+                             puxStackBuffer,
+                             pxTaskBuffer);
+}
+
+>>>>>>> Stashed changes
 /* Spawn one TT task instance. */
 static BaseType_t tt_spawn_task(uint16_t idx, TT_TaskType type)
 {

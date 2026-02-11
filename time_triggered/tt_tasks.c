@@ -51,7 +51,7 @@ void vTask1_InputScan(void *arg)
         vTT_MarkDoneAndPark(id);
 
     vTT_MarkDoneAndPark(id); /* <<< TERMINATES */
-    xTimelineMailboxRead()
+    xTimelineMailboxRead();
 }
 
 /* T2 — Debounce & Filtering */
