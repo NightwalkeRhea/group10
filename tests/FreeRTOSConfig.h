@@ -4,6 +4,9 @@
 /* Tick rate used by scheduler */
 #define configTICK_RATE_HZ 1000u
 
+/* Priority range used by tt_config.h when building legacy host tests. */
+#define configMAX_PRIORITIES 8u
+
 /* Assertions */
 #include <assert.h>
 #define configASSERT(x) assert(x)

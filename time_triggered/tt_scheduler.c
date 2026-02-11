@@ -4,7 +4,6 @@
 #include "tt_trace.h"
 
 #include "FreeRTOS.h"
-#include "projdefs.h"
 #include "task.h"
 
 #include <string.h>
@@ -13,14 +12,13 @@
  *  Trace hooks (keep your module if you have it)
  * ========================= */
 __attribute__((weak)) void TT_TraceLog(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
-__attribute__((weak)) void TT_TraceLog(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
     (void)info;
 }
 
-__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventTypeType ev, uint16_t task_id, uint16_t info)
+__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
@@ -248,6 +246,10 @@ void vTT_MarkDone(uint16_t id)
 void vTT_MarkDoneAndPark(uint16_t id)
 {
     vTT_MarkDone(id);
+
+    /* This task self-terminates. Clear the runtime handle so cleanup task
+     * does not attempt a second delete on the same task object. */
+    tt.rt[id].handle = NULL;
     vTaskDelete(NULL); /* task terminates */ // <<< CHANGED
 }
 

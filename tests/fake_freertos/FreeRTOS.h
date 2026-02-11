@@ -10,17 +10,8 @@
 #endif
 
 #include <stdint.h>
-#include <assert.h>
 #include "FreeRTOSConfig.h"
 #include "projdefs.h"
-
-
-#define configMAX_PRIORITIES 8u
-
-#define pdFALSE 0
-#define pdTRUE 1
-
-
 
 typedef uint32_t TickType_t;
 typedef int32_t BaseType_t;

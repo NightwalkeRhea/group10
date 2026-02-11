@@ -2,7 +2,6 @@
 #define TASK_H
 
 #include "FreeRTOS.h"
-#include "projdefs.h"
 
 typedef void (*TaskFunction_t)(void *);
 typedef void * TaskHandle_t;
