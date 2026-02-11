@@ -10,18 +10,42 @@
 /* =========================
  *  Trace hooks (keep your module if you have it)
  * ========================= */
-__attribute__((weak)) void TT_TraceLog(TT_TraceEvent ev, uint16_t task_id, uint16_t info)
+__attribute__((weak)) void TT_TraceLog(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
     (void)info;
 }
 
-__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEvent ev, uint16_t task_id, uint16_t info)
+__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
     (void)info;
+}
+
+/* Optional sink registration/drain hooks are weak so scheduler can build
+ * even when the trace module is not linked yet. */
+__attribute__((weak)) void TT_TraceSetSink(TT_TraceSinkFn sink_fn, void *context)
+{
+    (void)sink_fn;
+    (void)context;
+}
+
+__attribute__((weak)) void vTT_TraceDrainTask(void *arg)
+{
+    (void)arg;
+
+    for (;;)
+    {
+        vTaskDelay(1u);
+    }
+}
+
+/* Users can override this hook to print/forward trace records. */
+__attribute__((weak)) void vTT_TraceEmit(const TT_TraceEvent *event)
+{
+    (void)event;
 }
 
 /* =========================
@@ -97,6 +121,11 @@ static StaticTask_t tt_cleanup_tcb;
 static StackType_t tt_cleanup_stack[TT_CLEANUP_TASK_STACK_WORDS];
 static TaskHandle_t tt_cleanup_handle = NULL;
 
+/* Trace drain task objects (static for deterministic allocation). */
+static StaticTask_t tt_trace_drain_tcb;
+static StackType_t tt_trace_drain_stack[TT_TRACE_DRAIN_TASK_STACK_WORDS];
+static TaskHandle_t tt_trace_drain_handle = NULL;
+
 /* =========================
  * Helpers
  * ========================= */
@@ -160,6 +189,14 @@ static inline void tt_srt_advance(void)
         return;
     }
     tt.srt.srt_pos = (uint8_t)((tt.srt.srt_pos + 1u) % tt.srt.count);
+}
+
+/* Scheduler-local sink: keep scheduler independent from print transport.
+ * Override vTT_TraceEmit() to choose UART/SEGGER/file output policy. */
+static void prvTTTraceSink(const TT_TraceEvent *event, void *context)
+{
+    (void)context;
+    vTT_TraceEmit(event);
 }
 
 /* =========================
@@ -283,13 +320,28 @@ void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
  * ========================= */
 void vTT_Start(void)
 {
-    /* <<< NEW: create cleanup task once */
+    /* Create cleanup task once.
+     * It performs safe task deletion outside ISR context. */
     if (tt_cleanup_handle == NULL)
     {
         tt_cleanup_handle =
             xTaskCreateStatic(vTT_CleanupTask, "TT_CLEAN", TT_CLEANUP_TASK_STACK_WORDS, NULL,
                               TT_CLEANUP_PRIORITY, tt_cleanup_stack, &tt_cleanup_tcb);
         configASSERT(tt_cleanup_handle != NULL);
+    }
+
+    /* Create trace drain task once.
+     * The scheduler writes events into an in-memory ring; this task drains
+     * the ring periodically and forwards records via vTT_TraceEmit(). */
+    if (tt_trace_drain_handle == NULL)
+    {
+        TT_TraceSetSink(prvTTTraceSink, NULL);
+
+        tt_trace_drain_handle =
+            xTaskCreateStatic(vTT_TraceDrainTask, "TT_TRACE", TT_TRACE_DRAIN_TASK_STACK_WORDS,
+                              NULL, TT_TRACE_DRAIN_PRIORITY, tt_trace_drain_stack,
+                              &tt_trace_drain_tcb);
+        configASSERT(tt_trace_drain_handle != NULL);
     }
 
     /* Initialize timeline */
@@ -443,8 +495,8 @@ void vTT_TickHook(void)
 
             /* Force immediate switch if needed */
             (void)xHigherPriorityTaskWoken;
-            /* In tick hook context, portYIELD_FROM_ISR is ok if supported */
-            portYIELD_FROM_ISR();
+            /* In tick hook context, request a context switch after dispatch. */
+            portYIELD_FROM_ISR(pdTRUE);
             return;
         }
     }
@@ -472,7 +524,7 @@ void vTT_TickHook(void)
             tt.idle = 0u;
         }
 
-        portYIELD_FROM_ISR();
+        portYIELD_FROM_ISR(pdTRUE);
     }
     else if (tt.running_task_idx < 0 && tt.idle == 0u)
     {

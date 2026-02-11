@@ -150,7 +150,7 @@ void main_blinky( void )
                     "Rx",                            /* The text name assigned to the task - for debug only as it is not used by the kernel. */
                     configMINIMAL_STACK_SIZE,        /* The size of the stack to allocate to the task. */
                     NULL,                            /* The parameter passed to the task - not used in this simple case. */
-                   // mainQUEUE_RECEIVE_TASK_PRIORITY, /* The priority assigned to the task. */
+                    mainQUEUE_RECEIVE_TASK_PRIORITY,  /* The priority assigned to the task. */
                     NULL );                          /* The task handle is not required, so NULL is passed. */
 
     xTaskCreate( prvQueueSendTask, "TX", configMINIMAL_STACK_SIZE, NULL, mainQUEUE_SEND_TASK_PRIORITY, NULL );
@@ -159,8 +159,6 @@ void main_blinky( void )
     xTimer = xTimerCreate( "Timer",                     /* The text name assigned to the software timer - for debug only as it is not used by the kernel. */
                             xTimerPeriod,                /* The period of the software timer in ticks. */
                             pdTRUE,                      /* xAutoReload is set to pdTRUE, so this is an auto-reload timer. */
-                            taskType,                   /*TODO: check if our tcb has sth to specify the task type or not. */
-
                             NULL,                        /* The timer's ID is not used. */
                             prvQueueSendTimerCallback ); /* The function executed when the timer expires. */
     configASSERT(xTimer != NULL );

@@ -32,6 +32,7 @@
 /* <<< CHANGED: stack size is NOT tied to HRT/SRT semantics */
 #define TT_TASK_STACK_WORDS (256u)
 #define TT_CLEANUP_TASK_STACK_WORDS (256u)
+#define TT_TRACE_DRAIN_TASK_STACK_WORDS (256u)
 
 /* =========================
  *  Priorities
@@ -45,5 +46,7 @@
 
 /* Cleanup task (if enabled) */
 #define TT_CLEANUP_PRIORITY (configMAX_PRIORITIES - 2u)
+/* Trace drain runs below SRT to avoid perturbing scheduling decisions. */
+#define TT_TRACE_DRAIN_PRIORITY (configMAX_PRIORITIES - 4u)
 
 #endif /* TT_CONFIG_H */

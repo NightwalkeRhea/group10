@@ -4,7 +4,15 @@
 static TT_TraceEvent tt_trace_buf[TT_TRACE_LEN];
 static volatile uint16_t tt_trace_head = 0;
 static volatile uint16_t tt_trace_tail = 0;
+static TT_TraceSinkFn tt_sink = NULL;
+static void *tt_sink_ctx = NULL;
 
+#ifndef TT_TRACE_DRAIN_PERIOD_TICKS
+    /* To specify how often we want to drain */
+    #define TT_TRACE_DRAIN_PERIOD_TICKS    ( 5u ) 
+#endif
+
+/* helper that returns the next trace index */
 static inline uint16_t tt_trace_next(uint16_t v)
 {
     return (uint16_t)((v + 1u) % TT_TRACE_LEN);
@@ -73,4 +81,34 @@ void TT_TraceClear(void)
     tt_trace_head = 0;
     tt_trace_tail = 0;
     taskEXIT_CRITICAL();
+}
+
+/* NEW: Low priority sink task for periodic export. */
+void TT_TraceSetSink(TT_TraceSinkFn sink_fn, void *context)
+{
+    taskENTER_CRITICAL();
+    tt_sink = sink_fn;
+    tt_sink_ctx = context;
+    taskEXIT_CRITICAL();
+}
+
+/* NEW: Low priority drain task for periodic printing. */
+void vTT_TraceDrainTask(void *arg)
+{
+    (void)arg;
+
+    for (;;)
+    {
+        TT_TraceEvent ev;
+        uint8_t had_event = TT_TraceGet(&ev);
+
+        if ((had_event != 0u) && (tt_sink != NULL))
+        {
+            tt_sink(&ev, tt_sink_ctx);
+        }
+        else
+        {
+            vTaskDelay((TickType_t)TT_TRACE_DRAIN_PERIOD_TICKS);
+        }
+    }
 }

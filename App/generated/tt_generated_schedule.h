@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include "tt_scheduler.h"
 
+// Macros that can be adjusted according to the problem specification.
 #define TT_GENERATED_TICK_HZ (1000u)
 #define TT_GENERATED_MAJOR_US (50000u)
 #define TT_GENERATED_SUBFRAME_COUNT (5u)

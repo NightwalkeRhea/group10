@@ -3,6 +3,7 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
+#include "tt_trace.h"
 #include <stdint.h>
 
 /* =========================
@@ -83,31 +84,7 @@ void vTT_TickHook(void);
 /* Error hook (weak, optional user override) */
 void vTT_ErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick);
 
-/* =========================
- *  Trace events (minimal)
- * ========================= */
+/* Optional trace export hook (weak). Override to print/serialize trace events. */
+void vTT_TraceEmit(const TT_TraceEvent *event);
 
-/* <<< NEW: trace event identifiers used by the scheduler */
-typedef enum
-{
-    TT_TRACE_TASK_START = 1,
-    TT_TRACE_TASK_END,
-    TT_TRACE_DEADLINE_MISS,
-    TT_TRACE_FORCED_TERMINATION,
-    TT_TRACE_IDLE_START,
-    TT_TRACE_IDLE_END
-} TT_TraceEvent;
-
-/* Optional termination reasons */
-typedef enum
-{
-    TT_TERM_NONE = 0,
-    TT_TERM_DEADLINE_MISS,
-    TT_TERM_FRAME_BOUNDARY,
-    TT_TERM_PREEMPTED_BY_HRT
-} TT_TermReason;
-
-/* Trace hooks (weak, can be overridden by real trace module) */
-void TT_TraceLog(TT_TraceEvent ev, uint16_t task_id, uint16_t info);
-void TT_TraceLogFromISR(TT_TraceEvent ev, uint16_t task_id, uint16_t info);
 #endif /* TT_SCHEDULER_H */
