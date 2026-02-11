@@ -41,7 +41,8 @@ typedef struct
     uint16_t subframe_id; /* 0 .. TT_SUBFRAME_COUNT-1 */
     uint32_t start_us;    /* relative to major frame start */
     uint32_t end_us;      /* deadline relative to major frame start */
-
+    /*TODO: pointer to mailbox and 
+    TaskHandle_t *pxTaskHandle;*/
     /* For SRT tasks:
        subframe_id/start_us/end_us are ignored */
 } TT_TaskCfg;
