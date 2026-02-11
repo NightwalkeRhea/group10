@@ -29,5 +29,7 @@
 
 core
 core.*
+*.txt
+*.csv
 
 .vscode/*
