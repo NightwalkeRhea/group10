@@ -13,14 +13,13 @@
  *  Trace hooks (keep your module if you have it)
  * ========================= */
 __attribute__((weak)) void TT_TraceLog(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
-__attribute__((weak)) void TT_TraceLog(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
     (void)info;
 }
 
-__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventTypeType ev, uint16_t task_id, uint16_t info)
+__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
@@ -197,6 +196,7 @@ static uint16_t tt_id_from_handle(TaskHandle_t h)
     return 0;
 }
 
+/* advance SRT */
 static inline void tt_srt_advance(void)
 {
     if (tt.srt.count == 0u)
@@ -216,10 +216,44 @@ static void prvTTTraceSink(const TT_TraceEvent *event, void *context)
 }
 
 static BaseType_t tt_spawn_task(uint16_t idx, UBaseType_t priority)
+/* wrapper to create task statically using TT task type -> FreeRTOS priority mapping. */
+static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
+                                         const char *const pcName,
+                                         const uint32_t ulStackDepth,
+                                         void *const pvParameters,
+                                         TT_TaskType type,
+                                         StackType_t *const puxStackBuffer,
+                                         StaticTask_t *const pxTaskBuffer)
+{
+    UBaseType_t uxPriority;
+    if (type == TT_HRT){
+        uxPriority = TT_HRT_PRIORITY;
+    }
+    else{
+        uxPriority = TT_SRT_PRIORITY;
+    }
+
+    return xTaskCreateStatic(pxTaskCode,
+                             pcName,
+                             ulStackDepth,
+                             pvParameters,
+                             uxPriority,
+                             puxStackBuffer,
+                             pxTaskBuffer);
+}
+
+/* Spawn one TT task instance. */
+static BaseType_t tt_spawn_task(uint16_t idx, TT_TaskType type)
 {
     TaskHandle_t h;
 
-    h = xTaskCreateStatic(tt.cfg[idx].entry, tt.cfg[idx].task_name, TT_TASK_STACK_WORDS, tt.cfg[idx].arg, priority, tt_task_stacks[idx], &tt_task_tcbs[idx]);
+    h = xTT_CreateTaskStatic(tt.cfg[idx].entry,
+                             tt.cfg[idx].task_name,
+                             TT_TASK_STACK_WORDS,
+                             tt.cfg[idx].arg,
+                             type,
+                             tt_task_stacks[idx],
+                             &tt_task_tcbs[idx]);
     if (h == NULL)
     {
         return pdFAIL;
@@ -559,9 +593,8 @@ void vTT_TickHook(void)
         {
             tt.cursor.next_hrt_pos[sf] = (uint8_t)(pos + 1u);
 
-            UBaseType_t prio = TT_HRT_PRIORITY;
             BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-            BaseType_t ok = tt_spawn_task(idx, prio);
+            BaseType_t ok = tt_spawn_task(idx, TT_HRT);
             configASSERT(ok == pdPASS);
 
             tt.running_task_idx = (int16_t)idx;
@@ -591,7 +624,7 @@ void vTT_TickHook(void)
         if (tt.rt[idx].state == RT_KILLED)
             return;
 
-        BaseType_t ok = tt_spawn_task(idx, TT_SRT_PRIORITY);
+        BaseType_t ok = tt_spawn_task(idx, TT_SRT);
         configASSERT(ok == pdPASS);
 
         tt.running_task_idx = (int16_t)idx;

@@ -63,7 +63,7 @@ void vTT_MarkDoneAndPark(uint16_t id);
  * ========================= */
 BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_ErrorCode *out_error);
 
-/* Legacy compatibility wrapper used by generated app code. */
+/* wrapper*/
 void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count);
 
 void vTT_Start(void);
