@@ -1,4 +1,5 @@
 #include "tt_scheduler.h"
+#include "tt_error_handling.h"
 
 #include <stdio.h>
 
@@ -9,9 +10,7 @@
 /* <<< MOVED HERE: error hook stays here */
 __attribute__((weak)) void vTT_ErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick)
 {
-    (void)code;
-    (void)task_id;
-    (void)tick;
+    TT_RaiseErrorFromISR(code, task_id, tick, 0u);
 }
 
 static const char *prvTraceEventName(TT_TraceEventType event)
