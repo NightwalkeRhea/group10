@@ -59,4 +59,7 @@
 /* Trace drain runs below SRT to avoid perturbing scheduling decisions. */
 #define TT_TRACE_DRAIN_PRIORITY (configMAX_PRIORITIES - 4u)
 
+/* Release jitter requirement: <= 1 tick. */
+#define TT_MAX_RELEASE_JITTER_TICKS (1u)
+
 #endif /* TT_CONFIG_H */
