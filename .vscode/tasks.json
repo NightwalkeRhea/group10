@@ -1,0 +1,64 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "type": "shell",
+            "label": "build-App",
+            "command": "make",
+            "args": [
+                "-C",
+                "App"
+            ],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "silent"
+            }
+        },
+        {
+            "type": "shell",
+            "label": "gdb_start",
+            "command": "make",
+            "args": [
+                "-C",
+                "App",
+                "gdb_start"
+            ],
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "silent"
+            }
+        },
+        {
+            "type": "shell",
+            "label": "qemu-gdb-server",
+            "command": "make",
+            "args": [
+                "-C",
+                "App",
+                "gdb_server_bg"
+            ],
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "silent"
+            }
+        },
+        {
+            "type": "shell",
+            "label": "qemu-gdb-stop",
+            "command": "make",
+            "args": [
+                "-C",
+                "App",
+                "gdb_server_stop"
+            ],
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "silent"
+            }
+        }
+    ]
+}

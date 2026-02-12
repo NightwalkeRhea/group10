@@ -1,0 +1,28 @@
+{
+    "configurations": [
+        {
+            "name": "Target-RealFreeRTOS",
+            "includePath": [
+                "${workspaceFolder}/App",
+                "${workspaceFolder}/App/generated",
+                "${workspaceFolder}/time_triggered",
+                "${workspaceFolder}/scheduler-log",
+                "${workspaceFolder}/FreeRTOS/FreeRTOS/Source/include",
+                "${workspaceFolder}/FreeRTOS/FreeRTOS/Source/portable/GCC/ARM_CM3",
+                "${workspaceFolder}/FreeRTOS/FreeRTOS/Demo/CORTEX_MPS2_QEMU_IAR_GCC",
+                "${workspaceFolder}/FreeRTOS/FreeRTOS/Demo/CORTEX_MPS2_QEMU_IAR_GCC/CMSIS",
+                "${workspaceFolder}/FreeRTOS/FreeRTOS/Demo/CORTEX_MPS2_QEMU_IAR_GCC/TraceRecorderConfig",
+                "${workspaceFolder}/FreeRTOS/FreeRTOS/Demo/Common/include",
+                "${workspaceFolder}/FreeRTOS/FreeRTOS-Plus/Source/FreeRTOS-Plus-Trace/include",
+                "${workspaceFolder}/FreeRTOS/FreeRTOS-Plus/Source/FreeRTOS-Plus-Trace/kernelports/FreeRTOS/include",
+                "${workspaceFolder}/FreeRTOS/FreeRTOS-Plus/Source/FreeRTOS-Plus-Trace/streamports/RingBuffer/include"
+            ],
+            "defines": [],
+            "compilerPath": "/usr/bin/arm-none-eabi-gcc",
+            "cStandard": "c17",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "linux-gcc-x64"
+        }
+    ],
+    "version": 4
+}
