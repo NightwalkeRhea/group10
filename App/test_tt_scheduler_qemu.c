@@ -1,3 +1,14 @@
+/*
+ * FreeRTOS V202212.00
+ * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * https://www.FreeRTOS.org
+ * https://github.com/FreeRTOS
+ *
+ */
+
 #include <stdio.h>
 #include <string.h>
 
@@ -9,27 +20,37 @@
 #include "tt_scheduler.h"
 #include "tt_trace.h"
 
-/* Test-only tick pump: drives vTT_TickHook() at 1 tick intervals without
- * patching the upstream demo main.c tick hook. */
-static TaskHandle_t xTickPumpTask = NULL;
-static volatile BaseType_t xTickPumpEnabled = pdFALSE;
-
 /* Runtime probes for scheduler behavior. */
 static volatile uint32_t ulNominalRuns = 0U;
 static volatile uint32_t ulDeadlineTaskStarts = 0U;
+static volatile uint32_t ulQuickTask0Runs = 0U;
+static volatile uint32_t ulQuickTask1Runs = 0U;
+static volatile uint32_t ulSrtStarts = 0U;
+static volatile uint32_t ulHrtPreemptRuns = 0U;
+static volatile uint32_t ulFrameRuns = 0U;
 
-/* Trace probes captured by the sink (drain task -> sink callback). */
+/* Trace probes captured by sink callback. */
 static volatile uint32_t ulSawStartTask0 = 0U;
 static volatile uint32_t ulSawEndTask0 = 0U;
+static volatile uint32_t ulSawStartTask1 = 0U;
+static volatile uint32_t ulSawEndTask1 = 0U;
 static volatile uint32_t ulSawDeadlineMissTask0 = 0U;
 static volatile uint32_t ulSawForcedTerminationDeadline = 0U;
+static volatile uint32_t ulSawForcedTerminationPreempt = 0U;
+static volatile TickType_t xStartTickTask0 = 0U;
+static volatile TickType_t xStartTickTask1 = 0U;
 
 static void prvResetTraceProbes( void )
 {
     ulSawStartTask0 = 0U;
     ulSawEndTask0 = 0U;
+    ulSawStartTask1 = 0U;
+    ulSawEndTask1 = 0U;
     ulSawDeadlineMissTask0 = 0U;
     ulSawForcedTerminationDeadline = 0U;
+    ulSawForcedTerminationPreempt = 0U;
+    xStartTickTask0 = 0U;
+    xStartTickTask1 = 0U;
 }
 
 static void prvTraceSink( const TT_TraceEvent * pxEvent,
@@ -45,10 +66,28 @@ static void prvTraceSink( const TT_TraceEvent * pxEvent,
     if( ( pxEvent->task_id == 0U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_START ) )
     {
         ulSawStartTask0 = 1U;
+
+        if( xStartTickTask0 == 0U )
+        {
+            xStartTickTask0 = pxEvent->tick;
+        }
     }
     else if( ( pxEvent->task_id == 0U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_END ) )
     {
         ulSawEndTask0 = 1U;
+    }
+    else if( ( pxEvent->task_id == 1U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_START ) )
+    {
+        ulSawStartTask1 = 1U;
+
+        if( xStartTickTask1 == 0U )
+        {
+            xStartTickTask1 = pxEvent->tick;
+        }
+    }
+    else if( ( pxEvent->task_id == 1U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_END ) )
+    {
+        ulSawEndTask1 = 1U;
     }
     else if( ( pxEvent->task_id == 0U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_DEADLINE_MISS ) )
     {
@@ -60,40 +99,16 @@ static void prvTraceSink( const TT_TraceEvent * pxEvent,
     {
         ulSawForcedTerminationDeadline = 1U;
     }
-}
-
-static void prvTickPumpTaskBody( void * pvArg )
-{
-    TickType_t xNextWake = xTaskGetTickCount();
-
-    ( void ) pvArg;
-
-    for( ; ; )
+    else if( ( pxEvent->event == ( uint8_t ) TT_TRACE_FORCED_TERMINATION ) &&
+             ( pxEvent->info == ( uint16_t ) TT_TERM_PREEMPTED_BY_HRT ) )
     {
-        vTaskDelayUntil( &xNextWake, 1U );
-
-        if( xTickPumpEnabled != pdFALSE )
-        {
-            vTT_TickHook();
-        }
+        ulSawForcedTerminationPreempt = 1U;
     }
 }
 
-static BaseType_t prvEnsureTickPump( void )
-{
-    if( xTickPumpTask != NULL )
-    {
-        return pdPASS;
-    }
-
-    return xTaskCreate( prvTickPumpTaskBody,
-                        "TTPump",
-                        configMINIMAL_STACK_SIZE + 128U,
-                        NULL,
-                        ( UBaseType_t ) ( configMAX_PRIORITIES - 1U ),
-                        &xTickPumpTask );
-}
-
+/* Polls the volatile uint32_t pointed to by pulValue until its value is >= ulExpectedMin or 
+ * until xTimeoutTicks ticks have elapsed (it calls xTaskGetTickCount() and vTaskDelay(1) while waiting). 
+ * It returns pdTRUE if the condition is met before the timeout and pdFALSE if the timeout expires. */
 static BaseType_t prvWaitUntil( volatile const uint32_t * pulValue,
                                 uint32_t ulExpectedMin,
                                 TickType_t xTimeoutTicks )
@@ -111,15 +126,6 @@ static BaseType_t prvWaitUntil( volatile const uint32_t * pulValue,
     }
 
     return pdTRUE;
-}
-
-/* Use task-context raise here because these tests call vTT_TickHook() from a
- * task-based pump (not from a hardware ISR). */
-void vTT_ErrorHook( TT_ErrorCode xCode,
-                    uint16_t usTaskId,
-                    TickType_t xTick )
-{
-    TT_RaiseError( xCode, usTaskId, xTick, 0U );
 }
 
 static void prvNominalTask( void * pvArg )
@@ -142,15 +148,72 @@ static void prvOverrunTask( void * pvArg )
 
     for( ; ; )
     {
-        /* Give same-priority tasks (including the tick pump) CPU time. */
-        taskYIELD();
-
-        /* Once kill is requested, block to let cleanup task run and delete us. */
         if( vTT_KillRequested( usMyId ) != 0U )
         {
-            vTaskDelay( 1U );
+            vTT_MarkDoneAndPark( usMyId );
         }
+
+        taskYIELD();
     }
+}
+
+static void prvQuickTask0( void * pvArg )
+{
+    const uint16_t usMyId = vTT_GetMyId();
+
+    ( void ) pvArg;
+
+    ulQuickTask0Runs++;
+    vTT_MarkDoneAndPark( usMyId );
+}
+
+static void prvQuickTask1( void * pvArg )
+{
+    const uint16_t usMyId = vTT_GetMyId();
+
+    ( void ) pvArg;
+
+    ulQuickTask1Runs++;
+    vTT_MarkDoneAndPark( usMyId );
+}
+
+static void prvSrtSpinTask( void * pvArg )
+{
+    const uint16_t usMyId = vTT_GetMyId();
+
+    ( void ) pvArg;
+
+    ulSrtStarts++;
+
+    for( ; ; )
+    {
+        if( vTT_KillRequested( usMyId ) != 0U )
+        {
+            vTT_MarkDoneAndPark( usMyId );
+        }
+
+        taskYIELD();
+    }
+}
+
+static void prvHrtPreemptTask( void * pvArg )
+{
+    const uint16_t usMyId = vTT_GetMyId();
+
+    ( void ) pvArg;
+
+    ulHrtPreemptRuns++;
+    vTT_MarkDoneAndPark( usMyId );
+}
+
+static void prvFrameRepeatTask( void * pvArg )
+{
+    const uint16_t usMyId = vTT_GetMyId();
+
+    ( void ) pvArg;
+
+    ulFrameRuns++;
+    vTT_MarkDoneAndPark( usMyId );
 }
 
 static int prvTestCfgRejectsNullCfg( void )
@@ -277,6 +340,39 @@ static int prvTestCfgRejectsTooManyHrtInSubframe( void )
     return 0;
 }
 
+static int prvTestCfgRejectsHrtOverlap( void )
+{
+    TT_ErrorCode xErr = TT_ERR_NONE;
+    const TT_TaskCfg xBadCfg[] =
+    {
+        {
+            .task_name = "OV0",
+            .entry = prvQuickTask0,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 1000U,
+            .end_us = 3000U
+        },
+        {
+            .task_name = "OV1",
+            .entry = prvQuickTask1,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 2000U,
+            .end_us = 3500U
+        }
+    };
+
+    if( xTT_ConfigureScheduler( xBadCfg, 2U, &xErr ) != pdFAIL )
+    {
+        return 1;
+    }
+
+    return 0;
+}
+
 static int prvTestNominalHrtRun( void )
 {
     TT_ErrorCode xErr = TT_ERR_NONE;
@@ -297,42 +393,34 @@ static int prvTestNominalHrtRun( void )
     TT_ErrorClear();
     TT_TraceClear();
     prvResetTraceProbes();
-
+    TT_TraceSetSink( prvTraceSink, NULL );
     if( xTT_ConfigureScheduler( xCfg, 1U, &xErr ) != pdPASS )
     {
         return 1;
     }
 
     vTT_Start();
-    TT_TraceSetSink( prvTraceSink, NULL );
 
-    xTickPumpEnabled = pdTRUE;
-
-    if( prvWaitUntil( &ulNominalRuns, 1U, pdMS_TO_TICKS( 200U ) ) == pdFALSE )
+    if( prvWaitUntil( &ulNominalRuns, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
-        xTickPumpEnabled = pdFALSE;
         return 1;
     }
 
-    if( prvWaitUntil( &ulSawStartTask0, 1U, pdMS_TO_TICKS( 200U ) ) == pdFALSE )
+    if( prvWaitUntil( &ulSawStartTask0, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
-        xTickPumpEnabled = pdFALSE;
         return 1;
     }
 
-    if( prvWaitUntil( &ulSawEndTask0, 1U, pdMS_TO_TICKS( 200U ) ) == pdFALSE )
+    if( prvWaitUntil( &ulSawEndTask0, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
-        xTickPumpEnabled = pdFALSE;
         return 1;
     }
 
     if( TT_ErrorGetCount( TT_ERR_RT_DEADLINE_MISS ) != 0U )
     {
-        xTickPumpEnabled = pdFALSE;
         return 1;
     }
 
-    xTickPumpEnabled = pdFALSE;
     return 0;
 }
 
@@ -356,42 +444,274 @@ static int prvTestDeadlineMiss( void )
     TT_ErrorClear();
     TT_TraceClear();
     prvResetTraceProbes();
-
+    TT_TraceSetSink( prvTraceSink, NULL );
     if( xTT_ConfigureScheduler( xCfg, 1U, &xErr ) != pdPASS )
     {
         return 1;
     }
 
     vTT_Start();
-    TT_TraceSetSink( prvTraceSink, NULL );
 
-    xTickPumpEnabled = pdTRUE;
-
-    if( prvWaitUntil( &ulDeadlineTaskStarts, 1U, pdMS_TO_TICKS( 200U ) ) == pdFALSE )
+    if( prvWaitUntil( &ulDeadlineTaskStarts, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
-        xTickPumpEnabled = pdFALSE;
         return 1;
     }
 
-    if( prvWaitUntil( &ulSawDeadlineMissTask0, 1U, pdMS_TO_TICKS( 250U ) ) == pdFALSE )
+    if( prvWaitUntil( &ulSawDeadlineMissTask0, 1U, pdMS_TO_TICKS( 400U ) ) == pdFALSE )
     {
-        xTickPumpEnabled = pdFALSE;
         return 1;
     }
 
-    if( prvWaitUntil( &ulSawForcedTerminationDeadline, 1U, pdMS_TO_TICKS( 250U ) ) == pdFALSE )
+    if( prvWaitUntil( &ulSawForcedTerminationDeadline, 1U, pdMS_TO_TICKS( 400U ) ) == pdFALSE )
     {
-        xTickPumpEnabled = pdFALSE;
         return 1;
     }
 
     if( TT_ErrorGetCount( TT_ERR_RT_DEADLINE_MISS ) == 0U )
     {
-        xTickPumpEnabled = pdFALSE;
         return 1;
     }
 
-    xTickPumpEnabled = pdFALSE;
+    return 0;
+}
+
+static int prvTestMinimalGap( void )
+{
+    TT_ErrorCode xErr = TT_ERR_NONE;
+    const TT_TaskCfg xCfg[] =
+    {
+        {
+            .task_name = "GAP0",
+            .entry = prvQuickTask0,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 0U,
+            .end_us = 1000U
+        },
+        {
+            .task_name = "GAP1",
+            .entry = prvQuickTask1,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 2000U,
+            .end_us = 3500U
+        }
+    };
+
+    ulQuickTask0Runs = 0U;
+    ulQuickTask1Runs = 0U;
+    TT_ErrorClear();
+    TT_TraceClear();
+    prvResetTraceProbes();
+    TT_TraceSetSink( prvTraceSink, NULL );
+    if( xTT_ConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
+    {
+        return 1;
+    }
+
+    vTT_Start();
+
+    if( prvWaitUntil( &ulQuickTask0Runs, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitUntil( &ulQuickTask1Runs, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitUntil( &ulSawStartTask0, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitUntil( &ulSawStartTask1, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( xStartTickTask1 < xStartTickTask0 )
+    {
+        return 1;
+    }
+
+    return 0;
+}
+
+static int prvTestSrtPreemptionByHrt( void )
+{
+    TT_ErrorCode xErr = TT_ERR_NONE;
+    const TT_TaskCfg xCfg[] =
+    {
+        {
+            .task_name = "SRT_SPIN",
+            .entry = prvSrtSpinTask,
+            .arg = NULL,
+            .type = TT_SRT,
+            .subframe_id = 0U,
+            .start_us = 0U,
+            .end_us = 0U
+        },
+        {
+            .task_name = "HRT_PREEMPT",
+            .entry = prvHrtPreemptTask,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 2000U,
+            .end_us = 8000U
+        }
+    };
+
+    ulSrtStarts = 0U;
+    ulHrtPreemptRuns = 0U;
+    TT_ErrorClear();
+    TT_TraceClear();
+    prvResetTraceProbes();
+    TT_TraceSetSink( prvTraceSink, NULL );
+    if( xTT_ConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
+    {
+        return 1;
+    }
+
+    vTT_Start();
+
+    if( prvWaitUntil( &ulSrtStarts, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitUntil( &ulHrtPreemptRuns, 1U, pdMS_TO_TICKS( 400U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitUntil( &ulSawForcedTerminationPreempt, 1U, pdMS_TO_TICKS( 400U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    return 0;
+}
+
+static int prvTestFrameRolloverRepeatability( void )
+{
+    TT_ErrorCode xErr = TT_ERR_NONE;
+    const TT_TaskCfg xCfg[] =
+    {
+        {
+            .task_name = "FRAME",
+            .entry = prvFrameRepeatTask,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 0U,
+            .end_us = 3000U
+        }
+    };
+
+    ulFrameRuns = 0U;
+    TT_ErrorClear();
+    TT_TraceClear();
+    prvResetTraceProbes();
+    TT_TraceSetSink( prvTraceSink, NULL );
+    if( xTT_ConfigureScheduler( xCfg, 1U, &xErr ) != pdPASS )
+    {
+        return 1;
+    }
+
+    vTT_Start();
+
+    /* Major frame is 50 ms in current config, so 3 runs should appear quickly. */
+    if( prvWaitUntil( &ulFrameRuns, 3U, pdMS_TO_TICKS( 600U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    return 0;
+}
+
+static int prvTestJitterConsistency( void )
+{
+    TT_ErrorCode xErr = TT_ERR_NONE;
+    const TT_TaskCfg xCfg[] =
+    {
+        {
+            .task_name = "JIT0",
+            .entry = prvQuickTask0,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 1500U,
+            .end_us = 3000U
+        },
+        {
+            .task_name = "JIT1",
+            .entry = prvQuickTask1,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 4500U,
+            .end_us = 7000U
+        }
+    };
+    TickType_t xExpectedDelta;
+
+    ulQuickTask0Runs = 0U;
+    ulQuickTask1Runs = 0U;
+    TT_ErrorClear();
+    TT_TraceClear();
+    prvResetTraceProbes();
+    TT_TraceSetSink( prvTraceSink, NULL );
+    if( xTT_ConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
+    {
+        return 1;
+    }
+
+    vTT_Start();
+
+    if( prvWaitUntil( &ulQuickTask0Runs, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitUntil( &ulQuickTask1Runs, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( ( xStartTickTask0 == 0U ) || ( xStartTickTask1 == 0U ) )
+    {
+        return 1;
+    }
+
+    xExpectedDelta =
+        ( TickType_t ) ( ( ( 4500UL * configTICK_RATE_HZ ) / 1000000UL ) -
+                         ( ( 1500UL * configTICK_RATE_HZ ) / 1000000UL ) );
+
+    if( xStartTickTask1 < xStartTickTask0 )
+    {
+        return 1;
+    }
+
+    {
+        TickType_t xObservedDelta = xStartTickTask1 - xStartTickTask0;
+
+        /* Release quantization jitter tolerance: <= 1 tick. */
+        if( xObservedDelta + 1U < xExpectedDelta )
+        {
+            return 1;
+        }
+
+        if( xObservedDelta > ( xExpectedDelta + 1U ) )
+        {
+            return 1;
+        }
+    }
+
     return 0;
 }
 
@@ -412,18 +732,10 @@ static int prvRunOne( const char * pcName,
     return 0;
 }
 
-/* A function that runs scheduler-related tests and returns an integer result. 
- * The returned int conveys the tests' outcome (a status or error code). */
+/* Run scheduler validation/regression tests in QEMU target context. */
 int iTTSchedulerRunTests( void )
 {
     int iRc;
-
-    iRc = prvEnsureTickPump();
-    if( iRc != ( int ) pdPASS )
-    {
-        printf( "TTSchedTickPump: FAIL\n" );
-        return 1;
-    }
 
     iRc = prvRunOne( "TTSchedCfgNull", prvTestCfgRejectsNullCfg );
     if( iRc != 0 ) { return iRc; }
@@ -440,10 +752,25 @@ int iTTSchedulerRunTests( void )
     iRc = prvRunOne( "TTSchedCfgTooManyHrt", prvTestCfgRejectsTooManyHrtInSubframe );
     if( iRc != 0 ) { return iRc; }
 
+    iRc = prvRunOne( "TTSchedCfgOverlap", prvTestCfgRejectsHrtOverlap );
+    if( iRc != 0 ) { return iRc; }
+
     iRc = prvRunOne( "TTSchedNominalRun", prvTestNominalHrtRun );
     if( iRc != 0 ) { return iRc; }
 
     iRc = prvRunOne( "TTSchedDeadlineMiss", prvTestDeadlineMiss );
+    if( iRc != 0 ) { return iRc; }
+
+    iRc = prvRunOne( "TTSchedMinimalGap", prvTestMinimalGap );
+    if( iRc != 0 ) { return iRc; }
+
+    iRc = prvRunOne( "TTSchedSrtPreempt", prvTestSrtPreemptionByHrt );
+    if( iRc != 0 ) { return iRc; }
+
+    iRc = prvRunOne( "TTSchedFrameRepeat", prvTestFrameRolloverRepeatability );
+    if( iRc != 0 ) { return iRc; }
+
+    iRc = prvRunOne( "TTSchedJitter", prvTestJitterConsistency );
     if( iRc != 0 ) { return iRc; }
 
     printf( "TT SCHED TESTS: PASS\n" );

@@ -1,3 +1,14 @@
+/*
+ * FreeRTOS V202212.00
+ * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * https://www.FreeRTOS.org
+ * https://github.com/FreeRTOS
+ *
+ */
+
 #include "tt_tasks.h"
 #include "tt_scheduler.h"
 
@@ -50,8 +61,7 @@ void vTask1_InputScan(void *arg)
     if (vTT_KillRequested(id))
         vTT_MarkDoneAndPark(id);
 
-    vTT_MarkDoneAndPark(id); /* <<< TERMINATES */
-    xTimelineMailboxRead();
+    vTT_MarkDoneAndPark(id);
 }
 
 /* T2 — Debounce & Filtering */

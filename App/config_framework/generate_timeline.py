@@ -477,11 +477,11 @@ def _render_report(result: AnalysisResult) -> str:
 
     lines.extend(
         [
-            "Integration TODO",
-            "- TODO: Include App/generated/tt_generated_schedule.c in App/Makefile SOURCE_FILES.",
-            "- TODO: Ensure each generated task entry symbol exists in your App or time_triggered sources.",
-            "- TODO: Call vGeneratedConfigureScheduler() before vTT_Start().",
-            "- TODO: If needed, copy TT_GENERATED_* macros into time_triggered/tt_config.h.",
+            "Integration notes",
+            "- App/generated/tt_generated_schedule.c is expected to be part of App/Makefile SOURCE_FILES.",
+            "- Ensure each generated task entry symbol exists in App/ or time_triggered/ sources.",
+            "- Call vGeneratedConfigureScheduler() before vTT_Start().",
+            "- Keep TT_GENERATED_* timing constants aligned with time_triggered/tt_config.h.",
             "",
         ]
     )

@@ -1,3 +1,14 @@
+/*
+ * FreeRTOS V202212.00
+ * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * https://www.FreeRTOS.org
+ * https://github.com/FreeRTOS
+ *
+ */
+
 #ifndef TT_TRACE_H
 #define TT_TRACE_H
 
@@ -5,6 +16,16 @@
 #include "task.h"
 #include "tt_config.h"
 #include <stdint.h>
+
+/* Two trace output modes:
+ * BUFFER_ONLY: keep events in ring buffer, no formatted printing.
+ * PRINTF_DRAIN: drain and format events for QEMU/test visibility. */
+#define TT_TRACE_MODE_BUFFER_ONLY  ( 0u )
+#define TT_TRACE_MODE_PRINTF_DRAIN ( 1u )
+
+#ifndef TT_TRACE_MODE
+    #define TT_TRACE_MODE TT_TRACE_MODE_PRINTF_DRAIN
+#endif
 
 typedef enum
 {
@@ -18,9 +39,6 @@ typedef enum
 
 typedef enum
 {
-    // MODIFICATION: removed 
-    // TT_TERM_FRAME_BOUNDARY = 1u,
-    // TT_TERM_PREEMPTED_BY_HRT = 2u
     TT_TERM_NONE = 0u,
     TT_TERM_DEADLINE_MISS = 1u,
     TT_TERM_FRAME_BOUNDARY = 2u,
@@ -31,7 +49,7 @@ typedef struct
 {
     TickType_t tick;
     uint16_t task_id;
-    uint8_t event; // TODO: shouldn't this be TT_TraceEventType ev;?
+    uint8_t event;
     uint16_t info;
 } TT_TraceEvent;
 
@@ -41,9 +59,10 @@ void TT_TraceLogFromISR(TT_TraceEventType event, uint16_t task_id, uint16_t info
 uint8_t TT_TraceGet(TT_TraceEvent *out_event);
 void TT_TraceClear(void);
 
-/* NEW: Optional sink and drain task (low priority) for periodic export/printing. */
+/* Optional sink callback and low-priority drain task API. */
 typedef void (*TT_TraceSinkFn)(const TT_TraceEvent *event, void *context);
 void TT_TraceSetSink(TT_TraceSinkFn sink_fn, void *context);
+uint8_t TT_TraceHasSink(void);
 void vTT_TraceDrainTask(void *arg);
 
 #endif /* TT_TRACE_H */

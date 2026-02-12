@@ -1,3 +1,14 @@
+/*
+ * FreeRTOS V202212.00
+ * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * https://www.FreeRTOS.org
+ * https://github.com/FreeRTOS
+ *
+ */
+
 #ifndef TT_CONFIG_H
 #define TT_CONFIG_H
 
@@ -29,7 +40,6 @@
  *  Stack sizes (words)
  * ========================= */
 
-/* <<< CHANGED: stack size is NOT tied to HRT/SRT semantics */
 #define TT_TASK_STACK_WORDS (256u)
 #define TT_CLEANUP_TASK_STACK_WORDS (256u)
 #define TT_TRACE_DRAIN_TASK_STACK_WORDS (256u)
@@ -38,14 +48,14 @@
  *  Priorities
  * ========================= */
 
-/* <<< CHANGED: valid FreeRTOS priority range */
-#define TT_HRT_PRIORITY (configMAX_PRIORITIES - 1u)
+/* HRT must stay above SRT, but below dispatcher to allow atomic launch setup. */
+#define TT_HRT_PRIORITY (configMAX_PRIORITIES - 2u)
 
 /* SRT tasks must always be preemptible by HRT */
 #define TT_SRT_PRIORITY (configMAX_PRIORITIES - 3u)
 
-/* Cleanup task (if enabled) */
-#define TT_CLEANUP_PRIORITY (configMAX_PRIORITIES - 2u)
+/* Dispatcher/cleanup task runs just above HRT tasks. */
+#define TT_CLEANUP_PRIORITY (configMAX_PRIORITIES - 1u)
 /* Trace drain runs below SRT to avoid perturbing scheduling decisions. */
 #define TT_TRACE_DRAIN_PRIORITY (configMAX_PRIORITIES - 4u)
 

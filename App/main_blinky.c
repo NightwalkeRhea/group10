@@ -2,6 +2,8 @@
  * FreeRTOS V202212.00
  * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
+ * SPDX-License-Identifier: MIT
+ *
  * Permission is hereby granted, free of charge, to any person obtaining a copy of
  * this software and associated documentation files (the "Software"), to deal in
  * the Software without restriction, including without limitation the rights to
@@ -64,6 +66,8 @@
 #include "task.h"
 #include "timers.h"
 #include "timeline_comm.h"
+#include "tt_generated_schedule.h"
+#include "tt_scheduler.h"
 
 /* Priorities at which the tasks are created. */
 #define mainQUEUE_RECEIVE_TASK_PRIORITY    ( tskIDLE_PRIORITY + 2 )
@@ -131,6 +135,14 @@ static void vTimelineCommTestTask(void *pvParameters){
 
     rc = iTTSchedulerRunTests();
     configASSERT( rc == 0 );
+
+    /* Tests use a private trace sink for assertions.
+     * Reset it so vTT_Start() installs the default print sink. */
+    TT_TraceSetSink( NULL, NULL );
+
+    /* After tests pass, switch to generated timeline and start periodic runtime. */
+    vGeneratedConfigureScheduler();
+    vTT_Start();
 
     for ( ;; ){
         vTaskDelay(pdMS_TO_TICKS(1000));

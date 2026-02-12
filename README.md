@@ -4,6 +4,60 @@
 # Note
 Guys to avoid having conflicts in the sources (maybe you want to remove something later) please either create a new branch and commit/push your work there, or fork it and we can merge them frequently. 
 
+## Current Implementation (Cortex-M3 QEMU)
+
+- Target demo path: `FreeRTOS/FreeRTOS/Demo/CORTEX_MPS2_QEMU_IAR_GCC`
+- Tick baseline: `configTICK_RATE_HZ = 1000` (`1 tick = 1 ms`)
+- Runtime entry:
+  - tests run first from `App/main_blinky.c`
+  - generated timeline is configured with `vGeneratedConfigureScheduler()`
+  - timeline runtime starts with `vTT_Start()`
+- Tick hook integration:
+  - `vApplicationTickHook()` in `FreeRTOS/FreeRTOS/Demo/CORTEX_MPS2_QEMU_IAR_GCC/main.c`
+  - forwards to `vTT_TickHook()`
+
+## Build and Test Commands
+
+```bash
+# Main target-side regression run (mailbox + TT scheduler tests)
+make -C App test-qemu
+
+# Test entrypoint used by tests/
+make -C tests
+
+# Regenerate schedule from JSON input
+bash App/config_framework/run_framework.sh
+
+# Rebuild + rerun after generation
+make -C App test-qemu
+```
+
+## Trace Modes
+
+- `TRACE_MODE=1` (default): ring buffer + drain task + human-readable output
+- `TRACE_MODE=0`: ring buffer only (no formatted trace print path)
+
+```bash
+make -C App test-qemu TRACE_MODE=0
+```
+
+## Runtime Safety Rules
+
+- Forced termination is cooperative-safe:
+  - scheduler sets kill/deadline flags
+  - TT tasks must check `vTT_KillRequested()` at safe points
+  - TT tasks must complete with `vTT_MarkDoneAndPark()`
+- No blocking inside critical sections.
+- Keep critical sections short and bounded.
+
+## Required Trace Event Coverage
+
+- task start
+- task end
+- deadline miss
+- forced termination reason
+- idle start/end
+
 
 # 🕒 Project 1 — Precise Timeline-Based Scheduler for FreeRTOS
 

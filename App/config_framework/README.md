@@ -49,9 +49,13 @@ python3 App/config_framework/generate_timeline.py \
 - `App/generated/tt_generated_report.txt`
 - `App/generated/tt_generated_timeline.csv`
 
-## TODO integration notes
+## Integration status
 
-- TODO: add `App/generated/tt_generated_schedule.c` to `App/Makefile` `SOURCE_FILES`.
-- TODO: call `vGeneratedConfigureScheduler()` before `vTT_Start()` in your app init path.
-- TODO: ensure generated entry functions (for example `vTask1`) are implemented and linked.
-- TODO: if you need compile-time constants shared with kernel config, mirror `TT_GENERATED_*` into `time_triggered/tt_config.h`.
+- `App/generated/tt_generated_schedule.c` is already compiled by `App/Makefile`.
+- Startup path already calls `vGeneratedConfigureScheduler()` before `vTT_Start()` (see `App/main_blinky.c`).
+- Generated task entrypoints currently map to functions implemented in `time_triggered/tt_tasks.c`.
+
+## Remaining TODOs
+
+- TODO: if you change generator timing constants, keep them aligned with `time_triggered/tt_config.h`.
+- TODO: extend generator checks if your team adds new scheduler constraints or policies.

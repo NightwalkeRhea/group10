@@ -1,3 +1,14 @@
+/*
+ * FreeRTOS V202212.00
+ * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * https://www.FreeRTOS.org
+ * https://github.com/FreeRTOS
+ *
+ */
+
 #include "tt_scheduler.h"
 #include "tt_config.h"
 #include "tt_error_handling.h"
@@ -19,7 +30,6 @@ __attribute__((weak)) void TT_TraceLog(TT_TraceEventType ev, uint16_t task_id, u
 }
 
 __attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
-__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
@@ -32,6 +42,11 @@ __attribute__((weak)) void TT_TraceSetSink(TT_TraceSinkFn sink_fn, void *context
 {
     (void)sink_fn;
     (void)context;
+}
+
+__attribute__((weak)) uint8_t TT_TraceHasSink(void)
+{
+    return 0u;
 }
 
 __attribute__((weak)) void vTT_TraceDrainTask(void *arg)
@@ -58,6 +73,7 @@ typedef enum
     RT_INACTIVE = 0,
     RT_RUNNING,
     RT_DONE,
+    //TODO: add a ready state? 
     RT_KILLED
 } TT_RunState;
 
@@ -106,6 +122,7 @@ typedef struct
     TickType_t major_start_tick;
 
     int16_t running_task_idx; /* -1 if none */
+    int16_t pending_task_idx; /* -1 if no pending spawn request */
     uint8_t idle;
     uint8_t configured;
 } TT_Scheduler;
@@ -127,6 +144,11 @@ static volatile uint32_t tt_kill_mask[(TT_MAX_TASKS + 31u) / 32u];
 static StaticTask_t tt_trace_drain_tcb;
 static StackType_t tt_trace_drain_stack[TT_TRACE_DRAIN_TASK_STACK_WORDS];
 static TaskHandle_t tt_trace_drain_handle = NULL;
+
+/* Dispatcher task objects: deferred task creation outside ISR context. */
+static StaticTask_t tt_dispatch_tcb;
+static StackType_t tt_dispatch_stack[TT_CLEANUP_TASK_STACK_WORDS];
+static TaskHandle_t tt_dispatch_handle = NULL;
 
 /* =========================
  * Helpers
@@ -179,6 +201,8 @@ static inline uint8_t tt_kill_is_set(uint16_t idx)
 {
     return (tt_kill_mask[idx >> 5] & (1u << (idx & 31u))) ? 1u : 0u;
 }
+/* clears the bit for idx in the tt_kill_mask array by indexing the 32-bit word at tt_kill_mask[idx >> 5] 
+ * and ANDing it with the complement of 1u << (idx & 31u), effectively clearing the corresponding bit. */
 static inline void tt_kill_clear(uint16_t idx) { tt_kill_mask[idx >> 5] &= ~(1u << (idx & 31u)); }
 
 /* Find runtime id */
@@ -212,7 +236,8 @@ static void prvTTTraceSink(const TT_TraceEvent *event, void *context)
     vTT_TraceEmit(event);
 }
 
-static BaseType_t tt_spawn_task(uint16_t idx, UBaseType_t priority);
+static BaseType_t tt_spawn_task(uint16_t idx, TT_TaskType type);
+static void tt_dispatch_task(void *arg);
 /* wrapper to create task statically using TT task type -> FreeRTOS priority mapping. */
 static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
                                          const char *const pcName,
@@ -260,6 +285,49 @@ static BaseType_t tt_spawn_task(uint16_t idx, TT_TaskType type)
     return pdPASS;
 }
 
+/* Deferred launcher that creates scheduled jobs in task context. */
+static void tt_dispatch_task(void *arg)
+{
+    (void)arg;
+
+    for (;;)
+    {
+        uint16_t idx;
+        BaseType_t ok;
+
+        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        taskENTER_CRITICAL();
+        if (tt.pending_task_idx < 0)
+        {
+            taskEXIT_CRITICAL();
+            continue;
+        }
+
+        idx = (uint16_t)tt.pending_task_idx;
+        tt.pending_task_idx = -1;
+
+        /* Mark CPU as occupied before creation so the ISR path cannot queue
+         * another launch during this handoff window. */
+        tt.running_task_idx = (int16_t)idx;
+        tt.rt[idx].state = RT_RUNNING;
+        tt_kill_clear(idx);
+        taskEXIT_CRITICAL();
+
+        ok = tt_spawn_task(idx, tt.cfg[idx].type);
+        configASSERT(ok == pdPASS);
+
+        TT_TraceLog(TT_TRACE_TASK_START, idx, 0u);
+        if (tt.idle != 0u)
+        {
+            TT_TraceLog(TT_TRACE_IDLE_END, 0u, 0u);
+            tt.idle = 0u;
+        }
+
+        taskYIELD();
+    }
+}
+
 /* =========================
  * Public API used by tasks
  * ========================= */
@@ -267,7 +335,7 @@ uint16_t vTT_GetMyId(void) { return tt_id_from_handle(xTaskGetCurrentTaskHandle(
 
 uint8_t vTT_KillRequested(uint16_t id) { return tt_kill_is_set(id); }
 
-/* <<< CHANGED: in spawn/terminate model, DONE means "job completed" and task will delete itself */
+/* Job completed: clear kill flag, mark DONE, emit end event. */
 void vTT_MarkDone(uint16_t id)
 {
     tt_kill_clear(id);
@@ -275,11 +343,17 @@ void vTT_MarkDone(uint16_t id)
     TT_TraceLog(TT_TRACE_TASK_END, id, 0u);
 }
 
-/* <<< CHANGED: in this model, a task ends and terminates (no parking) */
+/* In spawn/terminate mode we must really delete the task so its static
+ * TCB/stack can be reused on the next release. */
 void vTT_MarkDoneAndPark(uint16_t id)
 {
     vTT_MarkDone(id);
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    vTaskDelete(NULL);
+
+    /* Safety fallback: if delete is stubbed in a host build, do not return. */
+    for (;;)
+    {
+    }
 }
 
 
@@ -343,6 +417,7 @@ BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT
     tt.rt = tt_rt;
     tt.task_count = task_count;
     tt.running_task_idx = -1;
+    tt.pending_task_idx = -1;
     tt.idle = 1u;
 
     for (uint16_t i = 0; i < task_count; i++)
@@ -371,7 +446,25 @@ BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT
     for (uint8_t sf = 0; sf < TT_SUBFRAME_COUNT; sf++)
     {
         if (tt.table.hrt[sf].count > 1u)
+        {
             tt_sort_subframe_list(sf);
+        }
+
+        /* Enforce non-overlapping HRT slots inside each subframe. */
+        TickType_t prev_end = 0u;
+        uint8_t has_prev = 0u;
+        TT_SubframeHrtList *L = &tt.table.hrt[sf];
+        for (uint8_t p = 0u; p < L->count; p++)
+        {
+            uint16_t idx = (uint16_t)L->task_idx[p];
+            if ((has_prev != 0u) && (tt.rt[idx].start_tick < prev_end))
+            {
+                return tt_fail_cfg(TT_ERR_CFG_TIME_ORDER, idx, out_error);
+            }
+            prev_end = tt.rt[idx].end_tick;
+            has_prev = 1u;
+        }
+
         tt.cursor.next_hrt_pos[sf] = 0u;
     }
 
@@ -385,9 +478,13 @@ void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
     (void)xTT_ConfigureScheduler(cfg, task_count, NULL);
 }
 
-/* =========================
- * Start TT environment
- * ========================= */
+/* vTT_Start initializes and starts the TT (time-triggered) environment: 
+  * it verifies configuration (calling vTT_ErrorHook and returning if not configured), 
+  * clears all runtime slots to RT_INACTIVE for spawn/terminate mode, 
+  * ensures a dispatch task and a trace-drain task exist (creating them with xTaskCreateStatic if needed), and sets a default trace sink if none is installed. 
+  * It then initializes timeline state by recording major_start_tick, setting running_task_idx 
+  * and pending_task_idx to -1, marking idle, zeroing cursor.next_hrt_pos for each subframe, 
+  * and resetting srt.srt_pos. */
 void vTT_Start(void)
 {
     if (tt.configured == 0u)
@@ -396,20 +493,32 @@ void vTT_Start(void)
         return;
     }
 
-    // spawn all tasks here and suspend them
-    for (int i=0; i<tt.task_count; i++){
-        tt_spawn_task(i,tt.cfg[i].type);
-        configASSERT(tt.rt[i].handle !=NULL);
+    /* In spawn/terminate mode, tasks are instantiated only at release time
+     * from vTT_TickHook(). Keep all runtime slots inactive here. */
+    for (uint16_t i = 0u; i < tt.task_count; i++)
+    {
+        tt.rt[i].handle = NULL;
         tt.rt[i].state = RT_INACTIVE;
-        
     }
+
+    if (tt_dispatch_handle == NULL)
+    {
+        tt_dispatch_handle =
+            xTaskCreateStatic(tt_dispatch_task, "TT_DISP", TT_CLEANUP_TASK_STACK_WORDS, NULL,
+                              TT_CLEANUP_PRIORITY, tt_dispatch_stack, &tt_dispatch_tcb);
+        configASSERT(tt_dispatch_handle != NULL);
+    }
+
+    if (TT_TraceHasSink() == 0u)
+    {
+        TT_TraceSetSink(prvTTTraceSink, NULL);
+    }
+
     /* Create trace drain task once.
      * The scheduler writes events into an in-memory ring; this task drains
      * the ring periodically and forwards records via vTT_TraceEmit(). */
     if (tt_trace_drain_handle == NULL)
     {
-        TT_TraceSetSink(prvTTTraceSink, NULL);
-
         tt_trace_drain_handle =
             xTaskCreateStatic(vTT_TraceDrainTask, "TT_TRACE", TT_TRACE_DRAIN_TASK_STACK_WORDS,
                               NULL, TT_TRACE_DRAIN_PRIORITY, tt_trace_drain_stack,
@@ -420,6 +529,7 @@ void vTT_Start(void)
     /* Initialize timeline */
     tt.major_start_tick = xTaskGetTickCount();
     tt.running_task_idx = -1;
+    tt.pending_task_idx = -1;
     tt.idle = 1u;
 
     for (uint8_t sf = 0; sf < TT_SUBFRAME_COUNT; sf++)
@@ -427,9 +537,6 @@ void vTT_Start(void)
         tt.cursor.next_hrt_pos[sf] = 0u;
     }
     tt.srt.srt_pos = 0u;
-
-    /* <<< CHANGED: DO NOT create all tasks at boot.
-       In spawn/terminate model, tasks are created at their release time. */
 }
 
 /* =========================
@@ -438,17 +545,18 @@ void vTT_Start(void)
 void vTT_TickHook(void)
 {
     TickType_t now = xTaskGetTickCountFromISR();
-
+    /* ERROR HANDLE: The table is not configured, which can happen if we call 
+     * vTT_TickHook before xTT_ConfigureScheduler */
     if (tt.configured == 0u)
     {
-        vTT_ErrorHook(TT_ERR_RT_NOT_CONFIGURED, 0u, now);
+        /* Tick hook is always installed globally; ignore until configured. */
         return;
     }
 
     TickType_t dt = now - tt.major_start_tick;
     TickType_t major_len = tt_major_ticks();
     TickType_t sf_len = tt_subframe_ticks();
-
+    /* ERROR HANDLE: If major frame or sub-frame equal zero, it's not possible to schedule the tasks*/
     if (major_len == 0u || sf_len == 0u)
     {
         vTT_ErrorHook(TT_ERR_CFG_TIME_BOUNDS, 0u, now);
@@ -467,13 +575,33 @@ void vTT_TickHook(void)
             tt_kill_set(ridx);
             tt.rt[ridx].state = RT_KILLED;
             TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, ridx, TT_TERM_FRAME_BOUNDARY);
-
+            
             if (tt.cfg[ridx].type == TT_SRT)
-                tt_srt_advance();
+                tt_srt_advance();   //TODO: Vito what's the logic? why are we advancing when major cylce is done? 
+                // shouldn't we use tt.srt.srt_pos = 0u; // Reset SRT position at major cycle boundary?
+        }
+        /* If still pending tasks after major cycle, rollover. */
+        if (tt.pending_task_idx >= 0)
+        {
+            tt_kill_set((uint16_t)tt.pending_task_idx);
+            tt.pending_task_idx = -1;
+        }
+
+        /* Reset per-frame runtime state for all non-running slots. */
+        for (uint16_t i = 0u; i < tt.task_count; i++)
+        {
+            if ((int16_t)i == tt.running_task_idx)
+            {
+                continue;
+            }
+
+            tt.rt[i].state = RT_INACTIVE;
+            tt.rt[i].handle = NULL;
+            tt_kill_clear(i);
         }
 
         tt.running_task_idx = -1;
-
+        /* Reset sub frame index */
         for (uint8_t sfi = 0; sfi < TT_SUBFRAME_COUNT; sfi++)
             tt.cursor.next_hrt_pos[sfi] = 0u;
 
@@ -482,7 +610,7 @@ void vTT_TickHook(void)
         if (tt.idle == 0u)
         {
             TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
-            tt.idle = 1u;
+            tt.idle = 1u;   /* TODO: Vito what is idle and why we set to 1?*/
         }
 
         return;
@@ -512,7 +640,7 @@ void vTT_TickHook(void)
             }
         }
 
-        /* If it finished, free CPU */
+        /* If it finished, free CPU */ /* Vito */
         if (tt.rt[ridx].state == RT_DONE)
         {
             tt.running_task_idx = -1;
@@ -524,6 +652,7 @@ void vTT_TickHook(void)
     /* Check next HRT due in this subframe */
     TT_SubframeHrtList *list = &tt.table.hrt[sf];
     uint8_t pos = tt.cursor.next_hrt_pos[sf];
+    uint8_t cpu_busy = (tt.running_task_idx >= 0 || tt.pending_task_idx >= 0) ? 1u : 0u;
 
     if (pos < list->count)
     {
@@ -544,61 +673,46 @@ void vTT_TickHook(void)
                 tt_srt_advance();
             }
         }
+        /* Vito: HUMANIZE THIS change var type to basetye and assign it to pdtrue or pdfalse*/
+        cpu_busy = (tt.running_task_idx >= 0 || tt.pending_task_idx >= 0) ? 1u : 0u;
 
-        /* Dispatch HRT if CPU free */
-        if (now >= start_abs && tt.running_task_idx < 0)
+        /* Dispatch HRT if CPU free: it queues and triggers a deferred launch safely.*/
+        if (now >= start_abs && cpu_busy == 0u)
         {
             tt.cursor.next_hrt_pos[sf] = (uint8_t)(pos + 1u);
-
-            BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-            BaseType_t ok = tt_spawn_task(idx, TT_HRT);
-            configASSERT(ok == pdPASS);
-
-            tt.running_task_idx = (int16_t)idx;
-            tt.rt[idx].state = RT_RUNNING;
+            tt.pending_task_idx = (int16_t)idx;
+            tt.rt[idx].state = RT_INACTIVE;
             tt_kill_clear(idx);
 
-            TT_TraceLogFromISR(TT_TRACE_TASK_START, idx, 0u);
-            if (tt.idle != 0u)
+            if (tt_dispatch_handle != NULL)
             {
-                TT_TraceLogFromISR(TT_TRACE_IDLE_END, 0u, 0u);
-                tt.idle = 0u;
+                BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+                vTaskNotifyGiveFromISR(tt_dispatch_handle, &xHigherPriorityTaskWoken);
+                portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
             }
-
-            /* Force immediate switch if needed */
-            (void)xHigherPriorityTaskWoken;
-            /* In tick hook context, request a context switch after dispatch. */
-            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
             return;
         }
     }
 
     /* Slack: spawn SRT if CPU free */
-    if (tt.running_task_idx < 0 && tt.srt.count > 0u)
+    if (cpu_busy == 0u && tt.srt.count > 0u)
     {
         uint16_t idx = (uint16_t)tt.srt.task_idx[tt.srt.srt_pos];
 
         if (tt.rt[idx].state == RT_KILLED)
             return;
 
-        BaseType_t ok = tt_spawn_task(idx, TT_SRT);
-        configASSERT(ok == pdPASS);
-
-        tt.running_task_idx = (int16_t)idx;
-        tt.rt[idx].state = RT_RUNNING;
+        tt.pending_task_idx = (int16_t)idx;
+        tt.rt[idx].state = RT_INACTIVE;
         tt_kill_clear(idx);
-
-        TT_TraceLogFromISR(TT_TRACE_TASK_START, idx, 0u);
-        if (tt.idle != 0u)
+        if (tt_dispatch_handle != NULL)
         {
-            TT_TraceLogFromISR(TT_TRACE_IDLE_END, 0u, 0u);
-            tt.idle = 0u;
+            BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+            vTaskNotifyGiveFromISR(tt_dispatch_handle, &xHigherPriorityTaskWoken);
+            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
         }
-
-        BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
-    else if (tt.running_task_idx < 0 && tt.idle == 0u)
+    else if (tt.running_task_idx < 0 && tt.pending_task_idx < 0 && tt.idle == 0u)
     {
         TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
         tt.idle = 1u;

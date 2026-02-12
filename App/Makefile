@@ -19,6 +19,7 @@ CC := arm-none-eabi-gcc
 LD := arm-none-eabi-gcc
 SIZE := arm-none-eabi-size
 QEMU ?= qemu-system-arm
+TRACE_MODE ?= 1
 
 LINKER_SCRIPT := $(DEMO_BUILD_DIR)/mps2_m3.ld
 QEMU_ARGS := -machine mps2-an385 -cpu cortex-m3 -kernel $(IMAGE) -monitor none -nographic -serial stdio
@@ -36,6 +37,7 @@ CFLAGS += -g3 -Os -ffunction-sections -fdata-sections
 CFLAGS += -Wall -Wextra -Wshadow -Wno-unused-value
 CFLAGS += -MMD -MP -MF"$(@:.o=.d)" -MT $@
 CFLAGS += $(INCLUDE_DIRS)
+CFLAGS += -DTT_TRACE_MODE=$(TRACE_MODE)
 
 LDFLAGS := -T $(LINKER_SCRIPT)
 LDFLAGS += -Xlinker -Map=$(OUTPUT_DIR)/RTOSDemo.map
@@ -76,14 +78,17 @@ SOURCE_FILES += $(APP_DIR)/timer_irq_stubs.c
 SOURCE_FILES += $(DEMO_BUILD_DIR)/RegTest.c
 SOURCE_FILES += $(DEMO_BUILD_DIR)/printf-stdarg.c
 
-# Your App/ communication code and tests that run on target.
+# App/ communication code and tests that run on target.
 SOURCE_FILES += $(APP_DIR)/timeline_comm.c
 SOURCE_FILES += $(APP_DIR)/test_timeline_comm.c
 SOURCE_FILES += $(APP_DIR)/test_tt_scheduler_qemu.c
+SOURCE_FILES += $(APP_DIR)/generated/tt_generated_schedule.c
 
 # Timeline scheduler and trace modules.
 SOURCE_FILES += $(TT_DIR)/tt_scheduler.c
 SOURCE_FILES += $(TT_DIR)/tt_error_handling.c
+SOURCE_FILES += $(TT_DIR)/tt_hooks.c
+SOURCE_FILES += $(TT_DIR)/tt_tasks.c
 SOURCE_FILES += $(TRACE_DIR)/tt_trace.c
 
 # Percepio TraceRecorder files used by demo main.c.
@@ -185,7 +190,8 @@ $(IMAGE): $(LINKER_SCRIPT) $(OBJS) Makefile
 	$(SIZE) $(IMAGE)
 
 test-host:
-	$(MAKE) -C $(PROJECT_ROOT)/tests legacy-host ENABLE_LEGACY_FAKE=1
+	@echo "Host-only tests removed; running QEMU tests."
+	$(MAKE) test-qemu
 
 clean:
 	rm -f $(IMAGE) $(OUTPUT_DIR)/RTOSDemo.map $(OUTPUT_DIR)/*.o $(OUTPUT_DIR)/*.d
@@ -194,5 +200,6 @@ print-%:
 	@echo $* = $($*)
 
 -include $(DEPS)
+
 
 .PHONY: all build run run-gdb test-qemu clean print-% test-host

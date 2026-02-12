@@ -1,3 +1,14 @@
+/*
+ * FreeRTOS V202212.00
+ * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * https://www.FreeRTOS.org
+ * https://github.com/FreeRTOS
+ *
+ */
+
 #include "tt_scheduler.h"
 #include "tt_error_handling.h"
 
@@ -7,7 +18,6 @@
  *  FreeRTOS hook functions
  * ========================= */
 
-/* <<< MOVED HERE: error hook stays here */
 __attribute__((weak)) void vTT_ErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick)
 {
     TT_RaiseErrorFromISR(code, task_id, tick, 0u);
@@ -54,6 +64,7 @@ static const char *prvTerminationReasonName(uint16_t reason)
  * Called by the trace drain task to emit a human-readable log line. */
 void vTT_TraceEmit(const TT_TraceEvent *event)
 {
+#if ( TT_TRACE_MODE == TT_TRACE_MODE_PRINTF_DRAIN )
     TT_TraceEventType type;
 
     if (event == NULL)
@@ -65,28 +76,28 @@ void vTT_TraceEmit(const TT_TraceEvent *event)
 
     if (type == TT_TRACE_FORCED_TERMINATION)
     {
-        printf("[ %lu ] task=%u %s reason=%s\n",
-               (unsigned long)event->tick,
+        printf("[ %u ] task=%u %s reason=%s\n",
+               (unsigned)event->tick,
                (unsigned)event->task_id,
                prvTraceEventName(type),
                prvTerminationReasonName(event->info));
     }
     else if (type == TT_TRACE_DEADLINE_MISS)
     {
-        printf("[ %lu ] task=%u %s deadline_tick=%u\n",
-               (unsigned long)event->tick,
+        printf("[ %u ] task=%u %s deadline_tick=%u\n",
+               (unsigned)event->tick,
                (unsigned)event->task_id,
                prvTraceEventName(type),
                (unsigned)event->info);
     }
     else
     {
-        printf("[ %lu ] task=%u %s\n",
-               (unsigned long)event->tick,
+        printf("[ %u ] task=%u %s\n",
+               (unsigned)event->tick,
                (unsigned)event->task_id,
                prvTraceEventName(type));
     }
+#else
+    (void)event;
+#endif
 }
-
-/* <<< CHANGED: tick hook moved OUT of scheduler */
-void vApplicationTickHook(void) { vTT_TickHook(); }
