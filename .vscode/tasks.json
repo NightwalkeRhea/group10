@@ -20,20 +20,6 @@
         },
         {
             "type": "shell",
-            "label": "gdb_start",
-            "command": "make",
-            "args": [
-                "-C",
-                "App",
-                "gdb_start"
-            ],
-            "problemMatcher": [],
-            "presentation": {
-                "reveal": "silent"
-            }
-        },
-        {
-            "type": "shell",
             "label": "qemu-gdb-server",
             "command": "make",
             "args": [

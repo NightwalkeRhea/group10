@@ -18,11 +18,16 @@ TRACERECORDER_CFG_DIR := $(DEMO_PROJECT)/TraceRecorderConfig
 CC := arm-none-eabi-gcc
 LD := arm-none-eabi-gcc
 SIZE := arm-none-eabi-size
+GDB ?= arm-none-eabi-gdb
 QEMU ?= qemu-system-arm
 TRACE_MODE ?= 1
+GDB_PORT ?= 1234
 
 LINKER_SCRIPT := $(DEMO_BUILD_DIR)/mps2_m3.ld
 QEMU_ARGS := -machine mps2-an385 -cpu cortex-m3 -kernel $(IMAGE) -monitor none -nographic -serial stdio
+QEMU_GDB_ARGS := $(QEMU_ARGS) -gdb tcp::$(GDB_PORT) -S
+QEMU_GDB_LOG := $(OUTPUT_DIR)/qemu_gdb.log
+QEMU_GDB_PID := $(OUTPUT_DIR)/qemu_gdb.pid
 TEST_TIMEOUT ?= 20
 TEST_LOG := $(OUTPUT_DIR)/qemu_test.log
 TEST_ERR := $(OUTPUT_DIR)/qemu_test.err
@@ -135,6 +140,47 @@ run: $(IMAGE)
 run-gdb: $(IMAGE)
 	$(QEMU) $(QEMU_ARGS) -s -S
 
+gdb_server_bg: $(IMAGE)
+	@mkdir -p $(OUTPUT_DIR)
+	@if [ -f $(QEMU_GDB_PID) ] && kill -0 $$(cat $(QEMU_GDB_PID)) 2>/dev/null; then \
+		echo "QEMU GDB server already running (pid=$$(cat $(QEMU_GDB_PID)))."; \
+		exit 0; \
+	fi
+	@echo "Starting QEMU GDB server on localhost:$(GDB_PORT)"
+	@$(QEMU) $(QEMU_GDB_ARGS) > $(QEMU_GDB_LOG) 2>&1 & echo $$! > $(QEMU_GDB_PID)
+	@for i in {1..40}; do \
+		if (echo > /dev/tcp/127.0.0.1/$(GDB_PORT)) >/dev/null 2>&1; then \
+			echo "QEMU GDB server ready."; \
+			exit 0; \
+		fi; \
+		sleep 0.1; \
+	done; \
+	echo "Failed to start QEMU GDB server on localhost:$(GDB_PORT)."; \
+	if [ -f $(QEMU_GDB_LOG) ]; then \
+		echo "--- $(QEMU_GDB_LOG) ---"; \
+		cat $(QEMU_GDB_LOG); \
+	fi; \
+	exit 1
+
+gdb_server_stop:
+	@if [ -f $(QEMU_GDB_PID) ]; then \
+		pid=$$(cat $(QEMU_GDB_PID)); \
+		if kill -0 $$pid 2>/dev/null; then \
+			kill $$pid; \
+			echo "Stopped QEMU GDB server (pid=$$pid)."; \
+		else \
+			echo "QEMU GDB server PID file existed, but process was not running."; \
+		fi; \
+		rm -f $(QEMU_GDB_PID); \
+	else \
+		echo "QEMU GDB server is not running."; \
+	fi
+
+gdb_attach: $(IMAGE)
+	$(GDB) $(IMAGE) \
+		-ex "target remote localhost:$(GDB_PORT)" \
+		-ex "monitor reset halt"
+
 test-qemu: $(IMAGE)
 	@mkdir -p $(OUTPUT_DIR)
 	@rm -f $(TEST_LOG) $(TEST_ERR)
@@ -196,10 +242,11 @@ test-host:
 clean:
 	rm -f $(IMAGE) $(OUTPUT_DIR)/RTOSDemo.map $(OUTPUT_DIR)/*.o $(OUTPUT_DIR)/*.d
 
+gdb_start: gdb_server_bg gdb_attach
 print-%:
 	@echo $* = $($*)
 
 -include $(DEPS)
 
 
-.PHONY: all build run run-gdb test-qemu clean print-% test-host
+.PHONY: all build run run-gdb gdb_server_bg gdb_server_stop gdb_attach gdb_start test-qemu clean print-% test-host
