@@ -15,6 +15,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#include "timeline_comm.h"
 #include "tt_config.h"
 #include "tt_error_handling.h"
 #include "tt_scheduler.h"
@@ -28,6 +29,11 @@ static volatile uint32_t ulQuickTask1Runs = 0U;
 static volatile uint32_t ulSrtStarts = 0U;
 static volatile uint32_t ulHrtPreemptRuns = 0U;
 static volatile uint32_t ulFrameRuns = 0U;
+static volatile uint32_t ulMailboxWriteRuns = 0U;
+static volatile uint32_t ulMailboxReadRuns = 0U;
+static volatile uint32_t ulMailboxReadOk = 0U;
+static volatile uint32_t ulMailboxReadFail = 0U;
+static volatile uint32_t ulMailboxLastPayload = 0U;
 
 /* Trace probes captured by sink callback. */
 static volatile uint32_t ulSawStartTask0 = 0U;
@@ -39,6 +45,17 @@ static volatile uint32_t ulSawForcedTerminationDeadline = 0U;
 static volatile uint32_t ulSawForcedTerminationPreempt = 0U;
 static volatile TickType_t xStartTickTask0 = 0U;
 static volatile TickType_t xStartTickTask1 = 0U;
+
+typedef struct
+{
+    uint32_t payload;
+    TickType_t tick;
+} TT_MailboxMsg_t;
+
+static TimelineMailbox_t xTestMailbox;
+static TT_MailboxMsg_t xTestMailboxStorage;
+static uint32_t ulMailboxReaderLastSeq = 0U;
+static uint32_t ulMailboxReaderPrevPayload = 0U;
 
 static void prvResetTraceProbes( void )
 {
@@ -213,6 +230,49 @@ static void prvFrameRepeatTask( void * pvArg )
     ( void ) pvArg;
 
     ulFrameRuns++;
+    vTT_MarkDoneAndPark( usMyId );
+}
+
+static void prvMailboxWriterTask( void * pvArg )
+{
+    const uint16_t usMyId = vTT_GetMyId();
+    TT_MailboxMsg_t xMsg;
+
+    ( void ) pvArg;
+
+    ulMailboxWriteRuns++;
+    xMsg.payload = ulMailboxWriteRuns;
+    xMsg.tick = xTaskGetTickCount();
+    ( void ) xTimelineMailboxWrite( &xTestMailbox, &xMsg );
+    vTT_MarkDoneAndPark( usMyId );
+}
+
+static void prvMailboxReaderTask( void * pvArg )
+{
+    const uint16_t usMyId = vTT_GetMyId();
+    TT_MailboxMsg_t xMsg;
+
+    ( void ) pvArg;
+
+    ulMailboxReadRuns++;
+    if( xTimelineMailboxReadIfUpdated( &xTestMailbox, &xMsg, &ulMailboxReaderLastSeq ) == pdTRUE )
+    {
+        if( xMsg.payload < ulMailboxReaderPrevPayload )
+        {
+            ulMailboxReadFail++;
+        }
+        else
+        {
+            ulMailboxReaderPrevPayload = xMsg.payload;
+            ulMailboxLastPayload = xMsg.payload;
+            ulMailboxReadOk++;
+        }
+    }
+    else
+    {
+        ulMailboxReadFail++;
+    }
+
     vTT_MarkDoneAndPark( usMyId );
 }
 
@@ -715,6 +775,75 @@ static int prvTestJitterConsistency( void )
     return 0;
 }
 
+static int prvTestMailboxIntegrationUnderTimeline( void )
+{
+    TT_ErrorCode xErr = TT_ERR_NONE;
+    const TT_TaskCfg xCfg[] =
+    {
+        {
+            .task_name = "MBX_W",
+            .entry = prvMailboxWriterTask,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 0U,
+            .end_us = 1500U
+        },
+        {
+            .task_name = "MBX_R",
+            .entry = prvMailboxReaderTask,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 2000U,
+            .end_us = 5000U
+        }
+    };
+
+    vTimelineMailboxInit( &xTestMailbox, &xTestMailboxStorage, sizeof( TT_MailboxMsg_t ) );
+    ulMailboxWriteRuns = 0U;
+    ulMailboxReadRuns = 0U;
+    ulMailboxReadOk = 0U;
+    ulMailboxReadFail = 0U;
+    ulMailboxLastPayload = 0U;
+    ulMailboxReaderLastSeq = 0U;
+    ulMailboxReaderPrevPayload = 0U;
+
+    TT_ErrorClear();
+    TT_TraceClear();
+    prvResetTraceProbes();
+    TT_TraceSetSink( prvTraceSink, NULL );
+    if( xTT_ConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
+    {
+        return 1;
+    }
+
+    vTT_Start();
+
+    /* Wait for a few major-frame iterations of writer->reader exchange. */
+    if( prvWaitUntil( &ulMailboxReadOk, 3U, pdMS_TO_TICKS( 700U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( ulMailboxReadFail != 0U )
+    {
+        return 1;
+    }
+
+    if( ulMailboxReadRuns < ulMailboxReadOk )
+    {
+        return 1;
+    }
+
+    if( ulMailboxLastPayload == 0U )
+    {
+        return 1;
+    }
+
+    return 0;
+}
+
 typedef int ( * TT_TestFn_t )( void );
 
 static int prvRunOne( const char * pcName,
@@ -753,6 +882,9 @@ int iTTSchedulerRunTests( void )
     if( iRc != 0 ) { return iRc; }
 
     iRc = prvRunOne( "TTSchedCfgOverlap", prvTestCfgRejectsHrtOverlap );
+    if( iRc != 0 ) { return iRc; }
+
+    iRc = prvRunOne( "TTMailboxIntegration", prvTestMailboxIntegrationUnderTimeline );
     if( iRc != 0 ) { return iRc; }
 
     iRc = prvRunOne( "TTSchedNominalRun", prvTestNominalHrtRun );

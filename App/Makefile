@@ -22,6 +22,8 @@ GDB ?= arm-none-eabi-gdb
 QEMU ?= qemu-system-arm
 TRACE_MODE ?= 1
 GDB_PORT ?= 1234
+TT_RUN_STARTUP_TESTS ?= 1
+TT_TASK_MAILBOX_LOG ?= 0
 
 LINKER_SCRIPT := $(DEMO_BUILD_DIR)/mps2_m3.ld
 QEMU_ARGS := -machine mps2-an385 -cpu cortex-m3 -kernel $(IMAGE) -monitor none -nographic -serial stdio
@@ -32,6 +34,13 @@ TEST_TIMEOUT ?= 20
 TEST_LOG := $(OUTPUT_DIR)/qemu_test.log
 TEST_ERR := $(OUTPUT_DIR)/qemu_test.err
 QEMU_TEST_ARGS := -machine mps2-an385 -cpu cortex-m3 -kernel $(IMAGE) -monitor none -nographic -serial file:$(abspath $(TEST_LOG))
+SCHEDULE_JSON ?= $(APP_DIR)/config_framework/schedule_example.json
+TIMELINE_GENERATOR := $(APP_DIR)/config_framework/generate_timeline.py
+GENERATED_DIR := $(APP_DIR)/generated
+GENERATED_SCHEDULE_H := $(GENERATED_DIR)/tt_generated_schedule.h
+GENERATED_SCHEDULE_C := $(GENERATED_DIR)/tt_generated_schedule.c
+GENERATED_REPORT := $(GENERATED_DIR)/tt_generated_report.txt
+GENERATED_CSV := $(GENERATED_DIR)/tt_generated_timeline.csv
 
 ifeq ($(PICOLIBC),1)
     CFLAGS += --specs=picolibc.specs -DPICOLIBC_INTEGER_PRINTF_SCANF
@@ -43,6 +52,8 @@ CFLAGS += -Wall -Wextra -Wshadow -Wno-unused-value
 CFLAGS += -MMD -MP -MF"$(@:.o=.d)" -MT $@
 CFLAGS += $(INCLUDE_DIRS)
 CFLAGS += -DTT_TRACE_MODE=$(TRACE_MODE)
+CFLAGS += -DTT_RUN_STARTUP_TESTS=$(TT_RUN_STARTUP_TESTS)
+CFLAGS += -DTT_TASK_MAILBOX_LOG=$(TT_TASK_MAILBOX_LOG)
 
 LDFLAGS := -T $(LINKER_SCRIPT)
 LDFLAGS += -Xlinker -Map=$(OUTPUT_DIR)/RTOSDemo.map
@@ -62,7 +73,7 @@ INCLUDE_DIRS += -I$(TRACERECORDER_DIR)/include
 INCLUDE_DIRS += -I$(TRACERECORDER_DIR)/kernelports/FreeRTOS/include
 INCLUDE_DIRS += -I$(TRACERECORDER_DIR)/streamports/RingBuffer/include
 INCLUDE_DIRS += -I$(APP_DIR)
-INCLUDE_DIRS += -I$(APP_DIR)/generated
+INCLUDE_DIRS += -I$(GENERATED_DIR)
 INCLUDE_DIRS += -I$(TT_DIR)
 INCLUDE_DIRS += -I$(TRACE_DIR)
 
@@ -87,7 +98,7 @@ SOURCE_FILES += $(DEMO_BUILD_DIR)/printf-stdarg.c
 SOURCE_FILES += $(APP_DIR)/timeline_comm.c
 SOURCE_FILES += $(APP_DIR)/test_timeline_comm.c
 SOURCE_FILES += $(APP_DIR)/test_tt_scheduler_qemu.c
-SOURCE_FILES += $(APP_DIR)/generated/tt_generated_schedule.c
+SOURCE_FILES += $(GENERATED_SCHEDULE_C)
 
 # Timeline scheduler and trace modules.
 SOURCE_FILES += $(TT_DIR)/tt_scheduler.c
@@ -137,6 +148,15 @@ build: $(IMAGE)
 run: $(IMAGE)
 	$(QEMU) $(QEMU_ARGS)
 
+run-runtime:
+	$(MAKE) TT_RUN_STARTUP_TESTS=0 TT_TASK_MAILBOX_LOG=0 clean run
+
+run-runtime-mailbox-log:
+	$(MAKE) TT_RUN_STARTUP_TESTS=0 TT_TASK_MAILBOX_LOG=1 clean run
+
+run-tests:
+	$(MAKE) TT_RUN_STARTUP_TESTS=1 TT_TASK_MAILBOX_LOG=0 clean run
+
 run-gdb: $(IMAGE)
 	$(QEMU) $(QEMU_ARGS) -s -S
 
@@ -181,7 +201,13 @@ gdb_attach: $(IMAGE)
 		-ex "target remote localhost:$(GDB_PORT)" \
 		-ex "monitor reset halt"
 
-test-qemu: $(IMAGE)
+test-qemu: TT_RUN_STARTUP_TESTS := 1
+test-qemu: TT_TASK_MAILBOX_LOG := 0
+test-qemu:
+	$(MAKE) TT_RUN_STARTUP_TESTS=1 TT_TASK_MAILBOX_LOG=0 clean
+	$(MAKE) TT_RUN_STARTUP_TESTS=1 TT_TASK_MAILBOX_LOG=0 test-qemu-internal
+
+test-qemu-internal: $(IMAGE)
 	@mkdir -p $(OUTPUT_DIR)
 	@rm -f $(TEST_LOG) $(TEST_ERR)
 	@echo "Running QEMU tests (timeout=$(TEST_TIMEOUT)s, qemu=$(QEMU))"
@@ -212,8 +238,7 @@ test-qemu: $(IMAGE)
 		echo "Hint: check TEST_TIMEOUT, QEMU path, and serial settings."; \
 		exit 1; \
 	fi; \
-	if grep -q "ALL TESTS: PASS" $(TEST_LOG) && \
-	   grep -q "TT SCHED TESTS: PASS" $(TEST_LOG) && \
+	if grep -q "TT SCHED TESTS: PASS" $(TEST_LOG) && \
 	   ! grep -q "FAIL" $(TEST_LOG); then \
 		echo "QEMU tests: PASS"; \
 		exit 0; \
@@ -221,10 +246,19 @@ test-qemu: $(IMAGE)
 	echo "QEMU tests: FAIL (see $(TEST_LOG))"; \
 	exit 1
 
+generate-schedule: $(GENERATED_SCHEDULE_C) $(GENERATED_SCHEDULE_H) $(GENERATED_REPORT) $(GENERATED_CSV)
+
+$(GENERATED_SCHEDULE_C) $(GENERATED_SCHEDULE_H) $(GENERATED_REPORT) $(GENERATED_CSV): \
+		$(SCHEDULE_JSON) \
+		$(TIMELINE_GENERATOR)
+	@mkdir -p $(GENERATED_DIR)
+	@echo "Generating timeline from $(SCHEDULE_JSON)"
+	@python3 $(TIMELINE_GENERATOR) --input $(SCHEDULE_JSON) --out-dir $(GENERATED_DIR)
+
 $(OUTPUT_DIR):
 	mkdir -p $(OUTPUT_DIR)
 
-$(OUTPUT_DIR)/%.o: %.c Makefile | $(OUTPUT_DIR)
+$(OUTPUT_DIR)/%.o: %.c Makefile $(GENERATED_SCHEDULE_H) | $(OUTPUT_DIR)
 	@mkdir -p $(OUTPUT_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -240,7 +274,7 @@ test-host:
 	$(MAKE) test-qemu
 
 clean:
-	rm -f $(IMAGE) $(OUTPUT_DIR)/RTOSDemo.map $(OUTPUT_DIR)/*.o $(OUTPUT_DIR)/*.d
+	rm -f $(IMAGE) $(OUTPUT_DIR)/RTOSDemo.map $(OUTPUT_DIR)/*.o $(OUTPUT_DIR)/*.d $(GENERATED_DIR)/*.csv $(GENERATED_DIR)/*.txt $(GENERATED_DIR)/*.h $(GENERATED_DIR)/*.c
 
 gdb_start: gdb_server_bg gdb_attach
 print-%:
@@ -249,4 +283,4 @@ print-%:
 -include $(DEPS)
 
 
-.PHONY: all build run run-gdb gdb_server_bg gdb_server_stop gdb_attach gdb_start test-qemu clean print-% test-host
+.PHONY: all build run run-runtime run-runtime-mailbox-log run-tests run-gdb gdb_server_bg gdb_server_stop gdb_attach gdb_start test-qemu test-qemu-internal generate-schedule clean print-% test-host

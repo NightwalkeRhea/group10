@@ -33,4 +33,4 @@ core.*
 *.csv
 *.err
 tests/tt_tests
-
+*.pid

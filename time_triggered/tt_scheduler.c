@@ -310,13 +310,14 @@ static void tt_dispatch_task(void *arg)
         /* Mark CPU as occupied before creation so the ISR path cannot queue
          * another launch during this handoff window. */
         tt.running_task_idx = (int16_t)idx;
-        tt.rt[idx].state = RT_RUNNING;
+        tt.rt[idx].state = RT_INACTIVE;
         tt_kill_clear(idx);
         taskEXIT_CRITICAL();
 
         ok = tt_spawn_task(idx, tt.cfg[idx].type);
         configASSERT(ok == pdPASS);
 
+        tt.rt[idx].state = RT_RUNNING;
         TT_TraceLog(TT_TRACE_TASK_START, idx, 0u);
         if (tt.idle != 0u)
         {
@@ -332,6 +333,16 @@ static void tt_dispatch_task(void *arg)
  * Public API used by tasks
  * ========================= */
 uint16_t vTT_GetMyId(void) { return tt_id_from_handle(xTaskGetCurrentTaskHandle()); }
+
+const char *pcTT_GetTaskName(uint16_t id)
+{
+    if ((tt.configured == 0u) || (id >= tt.task_count) || (tt.cfg[id].task_name == NULL))
+    {
+        return "UNKNOWN";
+    }
+
+    return tt.cfg[id].task_name;
+}
 
 uint8_t vTT_KillRequested(uint16_t id) { return tt_kill_is_set(id); }
 
@@ -526,8 +537,10 @@ void vTT_Start(void)
         configASSERT(tt_trace_drain_handle != NULL);
     }
 
-    /* Initialize timeline */
-    tt.major_start_tick = xTaskGetTickCount();
+    /* Initialize timeline.
+     * Delay the first major-frame anchor by one subframe to avoid startup
+     * phasing effects before dispatcher/trace tasks are fully running. */
+    tt.major_start_tick = xTaskGetTickCount() + tt_subframe_ticks();
     tt.running_task_idx = -1;
     tt.pending_task_idx = -1;
     tt.idle = 1u;
@@ -550,6 +563,12 @@ void vTT_TickHook(void)
     if (tt.configured == 0u)
     {
         /* Tick hook is always installed globally; ignore until configured. */
+        return;
+    }
+
+    /* Ignore ticks before the configured major-frame anchor. */
+    if (now < tt.major_start_tick)
+    {
         return;
     }
 

@@ -66,6 +66,7 @@ typedef struct
  *  Scheduler API (called by tasks)
  * ========================= */
 uint16_t vTT_GetMyId(void);
+const char *pcTT_GetTaskName(uint16_t id);
 uint8_t vTT_KillRequested(uint16_t id);
 void vTT_MarkDone(uint16_t id);
 void vTT_MarkDoneAndPark(uint16_t id);
