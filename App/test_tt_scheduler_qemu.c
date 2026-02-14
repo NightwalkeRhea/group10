@@ -775,6 +775,7 @@ static int prvTestJitterConsistency( void )
     return 0;
 }
 
+/* prvTestMailboxIntegrationUnderTimeline is a static test function that initializes a timeline mailbox and scheduler with two tasks (writer "MBX_W" active 0–1500µs and reader "MBX_R" active 2000–5000µs), clears traces and counters, starts the scheduler, and waits for at least three successful mailbox reads within 700 ms. It returns 0 on success and 1 on failure, also checking there are no read failures, that read runs ≥ successful reads, and that the last payload is nonzero */
 static int prvTestMailboxIntegrationUnderTimeline( void )
 {
     TT_ErrorCode xErr = TT_ERR_NONE;
