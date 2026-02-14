@@ -27,7 +27,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .type = TT_HRT,
         .subframe_id = 0u,
         .start_us = 0u,
-        .end_us = 3000u
+        .end_us = 4000u
     },
     {
         .task_name = "T2_Debounce",
@@ -35,8 +35,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 0u,
-        .start_us = 3000u,
-        .end_us = 7000u
+        .start_us = 4000u,
+        .end_us = 9000u
     },
     {
         .task_name = "T3_LocalProc",
@@ -45,7 +45,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .type = TT_HRT,
         .subframe_id = 1u,
         .start_us = 10000u,
-        .end_us = 14000u
+        .end_us = 15000u
     },
     {
         .task_name = "T4_CanRx",
@@ -53,7 +53,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 1u,
-        .start_us = 14000u,
+        .start_us = 15000u,
         .end_us = 19000u
     },
     {
