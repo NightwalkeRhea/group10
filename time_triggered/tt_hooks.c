@@ -62,12 +62,27 @@ static const char *prvTerminationReasonName(uint16_t reason)
     }
 }
 
+static TickType_t prvTraceDisplayTick(TickType_t tick)
+{
+    static TickType_t xBaseTick = 0u;
+    static uint8_t ucBaseSet = 0u;
+
+    if (ucBaseSet == 0u)
+    {
+        xBaseTick = tick;
+        ucBaseSet = 1u;
+    }
+
+    return (tick - xBaseTick);
+}
+
 /* Optional trace export hook.
  * Called by the trace drain task to emit a human-readable log line. */
 void vTT_TraceEmit(const TT_TraceEvent *event)
 {
 #if ( TT_TRACE_MODE == TT_TRACE_MODE_PRINTF_DRAIN )
     TT_TraceEventType type;
+    const char *task_name;
 
     if (event == NULL)
     {
@@ -75,28 +90,31 @@ void vTT_TraceEmit(const TT_TraceEvent *event)
     }
 
     type = (TT_TraceEventType)event->event;
+    task_name = ((type == TT_TRACE_IDLE_START) || (type == TT_TRACE_IDLE_END)) ?
+                "IDLE" :
+                pcTT_GetTaskName(event->task_id);
 
     if (type == TT_TRACE_FORCED_TERMINATION)
     {
-        printf("[ %u ] task=%u %s reason=%s\n",
-               (unsigned)event->tick,
-               (unsigned)event->task_id,
+        printf("[ %u ] task=%s %s reason=%s\n",
+               (unsigned)prvTraceDisplayTick(event->tick),
+               task_name,
                prvTraceEventName(type),
                prvTerminationReasonName(event->info));
     }
     else if (type == TT_TRACE_DEADLINE_MISS)
     {
-        printf("[ %u ] task=%u %s deadline_tick=%u\n",
-               (unsigned)event->tick,
-               (unsigned)event->task_id,
+        printf("[ %u ] task=%s %s deadline_tick=%u\n",
+               (unsigned)prvTraceDisplayTick(event->tick),
+               task_name,
                prvTraceEventName(type),
                (unsigned)event->info);
     }
     else
     {
-        printf("[ %u ] task=%u %s\n",
-               (unsigned)event->tick,
-               (unsigned)event->task_id,
+        printf("[ %u ] task=%s %s\n",
+               (unsigned)prvTraceDisplayTick(event->tick),
+               task_name,
                prvTraceEventName(type));
     }
 #else

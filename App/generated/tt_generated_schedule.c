@@ -11,9 +11,9 @@
 
 extern void vTask1_InputScan( void * arg );
 extern void vTask2_Debounce( void * arg );
+extern void vTask3_LocalProcessing( void * arg );
 extern void vTask4_CANRX( void * arg );
 extern void vTask5_BodyLogic( void * arg );
-extern void vTask3_LocalProcessing( void * arg );
 extern void vTask6_Output( void * arg );
 extern void vTask7_Diagnostics( void * arg );
 extern void vTask8_Logging( void * arg );
@@ -21,220 +21,58 @@ extern void vTask8_Logging( void * arg );
 const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
 {
     {
-        .task_name = "T1_MF1_InputScan",
+        .task_name = "T1_InputScan",
         .entry = vTask1_InputScan,
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 0u,
         .start_us = 0u,
-        .end_us = 2000u
+        .end_us = 3000u
     },
     {
-        .task_name = "T2_MF1_Debounce",
+        .task_name = "T2_Debounce",
         .entry = vTask2_Debounce,
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 0u,
-        .start_us = 2000u,
-        .end_us = 4000u
-    },
-    {
-        .task_name = "T4_MF1_CanRx",
-        .entry = vTask4_CANRX,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 0u,
-        .start_us = 4000u,
+        .start_us = 3000u,
         .end_us = 7000u
     },
     {
-        .task_name = "T5_MF1_BodyLogic",
-        .entry = vTask5_BodyLogic,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 0u,
-        .start_us = 7000u,
-        .end_us = 10000u
-    },
-    {
-        .task_name = "T1_MF2_InputScan",
-        .entry = vTask1_InputScan,
+        .task_name = "T3_LocalProc",
+        .entry = vTask3_LocalProcessing,
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 1u,
         .start_us = 10000u,
-        .end_us = 11500u
+        .end_us = 14000u
     },
     {
-        .task_name = "T2_MF2_Debounce",
-        .entry = vTask2_Debounce,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 1u,
-        .start_us = 11500u,
-        .end_us = 13000u
-    },
-    {
-        .task_name = "T3_MF2_LocalProc",
-        .entry = vTask3_LocalProcessing,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 1u,
-        .start_us = 13000u,
-        .end_us = 14500u
-    },
-    {
-        .task_name = "T4_MF2_CanRx",
+        .task_name = "T4_CanRx",
         .entry = vTask4_CANRX,
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 1u,
-        .start_us = 14500u,
-        .end_us = 16000u
+        .start_us = 14000u,
+        .end_us = 19000u
     },
     {
-        .task_name = "T5_MF2_BodyLogic",
+        .task_name = "T5_BodyLogic",
         .entry = vTask5_BodyLogic,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 1u,
-        .start_us = 16000u,
-        .end_us = 18000u
-    },
-    {
-        .task_name = "T6_MF2_Output",
-        .entry = vTask6_Output,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 1u,
-        .start_us = 18000u,
-        .end_us = 20000u
-    },
-    {
-        .task_name = "T1_MF3_InputScan",
-        .entry = vTask1_InputScan,
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 2u,
         .start_us = 20000u,
-        .end_us = 22000u
+        .end_us = 26000u
     },
     {
-        .task_name = "T2_MF3_Debounce",
-        .entry = vTask2_Debounce,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 2u,
-        .start_us = 22000u,
-        .end_us = 24000u
-    },
-    {
-        .task_name = "T4_MF3_CanRx",
-        .entry = vTask4_CANRX,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 2u,
-        .start_us = 24000u,
-        .end_us = 27000u
-    },
-    {
-        .task_name = "T5_MF3_BodyLogic",
-        .entry = vTask5_BodyLogic,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 2u,
-        .start_us = 27000u,
-        .end_us = 30000u
-    },
-    {
-        .task_name = "T1_MF4_InputScan",
-        .entry = vTask1_InputScan,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 3u,
-        .start_us = 30000u,
-        .end_us = 31500u
-    },
-    {
-        .task_name = "T2_MF4_Debounce",
-        .entry = vTask2_Debounce,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 3u,
-        .start_us = 31500u,
-        .end_us = 33000u
-    },
-    {
-        .task_name = "T3_MF4_LocalProc",
-        .entry = vTask3_LocalProcessing,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 3u,
-        .start_us = 33000u,
-        .end_us = 34500u
-    },
-    {
-        .task_name = "T4_MF4_CanRx",
-        .entry = vTask4_CANRX,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 3u,
-        .start_us = 34500u,
-        .end_us = 36000u
-    },
-    {
-        .task_name = "T5_MF4_BodyLogic",
-        .entry = vTask5_BodyLogic,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 3u,
-        .start_us = 36000u,
-        .end_us = 38000u
-    },
-    {
-        .task_name = "T6_MF4_Output",
+        .task_name = "T6_Output",
         .entry = vTask6_Output,
         .arg = NULL,
         .type = TT_HRT,
-        .subframe_id = 3u,
-        .start_us = 38000u,
-        .end_us = 40000u
-    },
-    {
-        .task_name = "T1_MF5_InputScan",
-        .entry = vTask1_InputScan,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 4u,
-        .start_us = 40000u,
-        .end_us = 42000u
-    },
-    {
-        .task_name = "T2_MF5_Debounce",
-        .entry = vTask2_Debounce,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 4u,
-        .start_us = 42000u,
-        .end_us = 44000u
-    },
-    {
-        .task_name = "T4_MF5_CanRx",
-        .entry = vTask4_CANRX,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 4u,
-        .start_us = 44000u,
-        .end_us = 47000u
-    },
-    {
-        .task_name = "T5_MF5_BodyLogic",
-        .entry = vTask5_BodyLogic,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 4u,
-        .start_us = 47000u,
-        .end_us = 50000u
+        .subframe_id = 2u,
+        .start_us = 26000u,
+        .end_us = 30000u
     },
     {
         .task_name = "T7_Diagnostics",

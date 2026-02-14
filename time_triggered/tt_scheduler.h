@@ -91,6 +91,7 @@ typedef struct
 } TT_RuntimeMetricsSummary;
 
 BaseType_t xTT_GetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary);
+const char *pcTT_GetTaskName(uint16_t id);
 
 /* =========================
  *  FreeRTOS integration

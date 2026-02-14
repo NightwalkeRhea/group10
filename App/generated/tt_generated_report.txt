@@ -7,22 +7,19 @@ Input summary
 - major_frame_us: 50000
 - subframe_count: 5
 - subframe_us: 10000
-- task_count: 26
+- task_count: 8
 
 Schedulability summary
-- HRT wcet sum: 27000 us (54.00% of major frame)
+- HRT wcet sum: 6700 us (13.40% of major frame)
 - SRT wcet sum: 1800 us
-- Total wcet sum: 28800 us (57.60% of major frame)
-- Slack available for SRT: 23000 us
-- Max release quantization jitter: 0.500 ticks
+- Total wcet sum: 8500 us (17.00% of major frame)
+- Slack available for SRT: 43300 us
+- Max release quantization jitter: 0.000 ticks
 
 Checks
 - Release jitter target <= 1 tick: PASS
 - HRT window overlap check: PASS
 - HRT slot fit check: PASS
-
-Warnings
-- More than 8 tasks configured: overhead requirement (<=10% CPU for <=8 tasks) may not apply
 
 Integration notes
 - App/generated/tt_generated_schedule.c is expected to be part of App/Makefile SOURCE_FILES.

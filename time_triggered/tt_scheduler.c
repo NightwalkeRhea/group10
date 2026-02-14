@@ -270,11 +270,6 @@ static uint32_t tt_cycle_from_tick_isr(TickType_t tick)
     }
 }
 
-static uint32_t tt_cycle_now_isr(void)
-{
-    return tt_cycle_from_tick_isr(xTaskGetTickCountFromISR());
-}
-
 static uint16_t tt_count_hrt_tasks(void);
 
 static void tt_enable_cycle_counter(void)
@@ -484,9 +479,9 @@ static void prvTTTraceSink(const TT_TraceEvent *event, void *context)
 }
 
 static void tt_worker_task(void *arg);
-static BaseType_t tt_release_task_from_isr(uint16_t idx,
-                                           uint8_t sf,
-                                           BaseType_t *pxHigherPriorityTaskWoken);
+static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx,
+                                          uint8_t sf,
+                                          BaseType_t *pxHigherPriorityTaskWoken);
 /* wrapper to create task statically using TT task type -> FreeRTOS priority mapping. */
 static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
                                          const char *const pcName,
@@ -547,7 +542,7 @@ static void tt_worker_task(void *arg)
     }
 }
 
-static BaseType_t tt_release_task_from_isr(uint16_t idx, uint8_t sf, BaseType_t *pxHigherPriorityTaskWoken)
+static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx, uint8_t sf, BaseType_t *pxHigherPriorityTaskWoken)
 {
     TickType_t now = xTaskGetTickCountFromISR();
     uint32_t release_cycle = tt_cycle_from_tick_isr(now);
@@ -590,6 +585,7 @@ uint8_t vTT_KillRequested(uint16_t id) { return tt_kill_is_set(id); }
 void vTT_MarkDone(uint16_t id)
 {
     uint32_t end_cycle;
+    uint8_t should_log_completed = 1u;
 
     if (id >= tt.task_count)
     {
@@ -601,11 +597,23 @@ void vTT_MarkDone(uint16_t id)
 
     taskENTER_CRITICAL();
     tt_metrics_record_runtime_stop(id, end_cycle);
-    tt_kill_clear(id);
-    tt.rt[id].state = RT_DONE;
+    if ((tt.rt[id].state == RT_KILLED) || (tt_kill_is_set(id) != 0u))
+    {
+        tt_kill_clear(id);
+        tt.rt[id].state = RT_INACTIVE;
+        should_log_completed = 0u;
+    }
+    else
+    {
+        tt_kill_clear(id);
+        tt.rt[id].state = RT_DONE;
+    }
     taskEXIT_CRITICAL();
 
-    TT_TraceLog(TT_TRACE_TASK_COMPLETED, id, 0u);
+    if (should_log_completed != 0u)
+    {
+        TT_TraceLog(TT_TRACE_TASK_COMPLETED, id, 0u);
+    }
 }
 
 /* In persistent static mode this marks a job completion and returns to the
@@ -758,6 +766,23 @@ BaseType_t xTT_GetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary)
     taskEXIT_CRITICAL();
 
     return rc;
+}
+
+const char *pcTT_GetTaskName(uint16_t id)
+{
+    const char *name = "UNKNOWN";
+
+    taskENTER_CRITICAL();
+    if ((tt.configured != 0u) &&
+        (tt.cfg != NULL) &&
+        (id < tt.task_count) &&
+        (tt.cfg[id].task_name != NULL))
+    {
+        name = tt.cfg[id].task_name;
+    }
+    taskEXIT_CRITICAL();
+
+    return name;
 }
 
 
@@ -989,183 +1014,224 @@ void vTT_Start(void)
     tt.srt.srt_pos = 0u;
 }
 
-/* =========================
- * Tick hook: scheduling core (ISR context)
- * ========================= */
-void vTT_TickHook(void)
+static inline void prvTTAccumulateSchedulerCyclesFromISR(TickType_t xNow, uint32_t ulSchedBeginCycle)
 {
-    TickType_t now = xTaskGetTickCountFromISR();
-    uint32_t sched_begin_cycle = tt_cycle_from_tick_isr(now);
-    /* ERROR HANDLE: The table is not configured, which can happen if we call 
-     * vTT_TickHook before xTT_ConfigureScheduler */
-    if (tt.configured == 0u)
-    {
-        /* Tick hook is always installed globally; ignore until configured. */
-        return;
-    }
+    tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(xNow) - ulSchedBeginCycle);
+}
 
-    TickType_t dt = now - tt.major_start_tick;
-    TickType_t major_len = tt_major_ticks();
-    TickType_t sf_len = tt_subframe_ticks();
-    /* ERROR HANDLE: If major frame or sub-frame equal zero, it's not possible to schedule the tasks*/
-    if (major_len == 0u || sf_len == 0u)
-    {
-        vTT_ErrorHook(TT_ERR_CFG_TIME_BOUNDS, 0u, now);
-        tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(now) - sched_begin_cycle);
-        return;
-    }
-
-    /* End of major frame: reset + request termination of any running task */
-    if (dt >= major_len)
-    {
-        tt.major_start_tick = now;
-
-        /* kill running task at frame boundary */
-        if (tt.running_task_idx >= 0)
-        {
-            uint16_t ridx = (uint16_t)tt.running_task_idx;
-            tt_metrics_record_runtime_stop(ridx, tt_cycle_from_tick_isr(now));
-            tt_kill_set(ridx);
-            tt.rt[ridx].state = RT_KILLED;
-            TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, ridx, TT_TERM_FRAME_BOUNDARY);
-            
-            if (tt.rt[ridx].type == TT_SRT)
-                tt_srt_advance();   //TODO: Vito what's the logic? why are we advancing when major cylce is done? 
-                // shouldn't we use tt.srt.srt_pos = 0u; // Reset SRT position at major cycle boundary?
-        }
-        /* Reset per-frame runtime state for all non-running slots. */
-        for (uint16_t i = 0u; i < tt.task_count; i++)
-        {
-            if ((int16_t)i == tt.running_task_idx)
-            {
-                continue;
-            }
-
-            tt.rt[i].state = RT_INACTIVE;
-            tt_kill_clear(i);
-            tt.rt[i].run_timing_active = 0u;
-        }
-
-        tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(now) - sched_begin_cycle);
-        tt_metrics_finalize_frame_from_isr(now, tt_cycle_from_tick_isr(now));
-
-        tt.major_start_tick = now;
-        tt.running_task_idx = -1;
-        /* Reset sub frame index */
-        for (uint8_t sfi = 0; sfi < TT_SUBFRAME_COUNT; sfi++)
-            tt.cursor.next_hrt_pos[sfi] = 0u;
-
-        tt.srt.srt_pos = 0u;
-
-        if (tt.idle == 0u)
-        {
-            TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
-            tt.idle = 1u;   /* TODO: Vito what is idle and why we set to 1?*/
-        }
-
-        return;
-    }
-
-    /* Compute subframe */
-    uint8_t sf = (uint8_t)(dt / sf_len);
-    if (sf >= TT_SUBFRAME_COUNT)
-        sf = (TT_SUBFRAME_COUNT - 1u);
-
-    /* Deadline enforcement for running HRT */
+static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t ulSchedBeginCycle)
+{
     if (tt.running_task_idx >= 0)
     {
-        uint16_t ridx = (uint16_t)tt.running_task_idx;
+        uint16_t idx = (uint16_t)tt.running_task_idx;
 
-        if (tt.rt[ridx].type == TT_HRT)
-        {
-            TickType_t end_abs = tt.major_start_tick + tt.rt[ridx].end_tick;
-            if ((tt.rt[ridx].state == RT_RUNNING) && (now >= end_abs))
-            {
-                tt_metrics_record_runtime_stop(ridx, tt_cycle_from_tick_isr(now));
-                tt_kill_set(ridx); /* delete by cleanup */
-                tt.rt[ridx].state = RT_KILLED;
-                TT_TraceLogFromISR(TT_TRACE_DEADLINE_MISS, ridx, (uint16_t)tt.rt[ridx].end_tick);
-                TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, ridx, TT_TERM_DEADLINE_MISS);
-                vTT_ErrorHook(TT_ERR_RT_DEADLINE_MISS, ridx, now);
-                tt.running_task_idx = -1;
-            }
-        }
+        tt_metrics_record_runtime_stop(idx, tt_cycle_from_tick_isr(xNow));
+        tt_kill_set(idx);
+        tt.rt[idx].state = RT_KILLED;
+        TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, idx, TT_TERM_FRAME_BOUNDARY);
 
-        /* If it finished, free CPU */ /* Vito */
-        if (tt.rt[ridx].state == RT_DONE)
+        if (tt.rt[idx].type == TT_SRT)
         {
-            tt.running_task_idx = -1;
-            if (tt.rt[ridx].type == TT_SRT)
-                tt_srt_advance();
+            tt_srt_advance();
         }
     }
 
-    /* Check next HRT due in this subframe */
-    TT_SubframeHrtList *list = &tt.table.hrt[sf];
-    uint8_t pos = tt.cursor.next_hrt_pos[sf];
-    uint8_t cpu_busy = (tt.running_task_idx >= 0) ? 1u : 0u;
-
-    if (pos < list->count)
+    for (uint16_t i = 0u; i < tt.task_count; i++)
     {
-        uint16_t idx = (uint16_t)list->task_idx[pos];
-        TickType_t start_abs = tt.major_start_tick + tt.rt[idx].start_tick;
-
-        /* If HRT due, preempt SRT */
-        if (now >= start_abs && tt.running_task_idx >= 0)
+        if ((int16_t)i == tt.running_task_idx)
         {
-            uint16_t ridx = (uint16_t)tt.running_task_idx;
-            
-            if (tt.rt[ridx].type == TT_SRT)
-            {
-                tt_metrics_record_runtime_stop(ridx, tt_cycle_from_tick_isr(now));
-                tt_kill_set(ridx);
-                tt.rt[ridx].state = RT_KILLED;
-                TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, ridx, TT_TERM_PREEMPTED_BY_HRT);
-                tt.running_task_idx = -1;
-                tt_srt_advance();
-            }
+            continue;
         }
-        /* Vito: HUMANIZE THIS change var type to basetye and assign it to pdtrue or pdfalse*/
-        cpu_busy = (tt.running_task_idx >= 0) ? 1u : 0u;
 
-        /* Dispatch HRT if CPU free. */
-        if (now >= start_abs && cpu_busy == 0u)
-        {
-            BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-            tt.cursor.next_hrt_pos[sf] = (uint8_t)(pos + 1u);
-            if (tt_release_task_from_isr(idx, sf, &xHigherPriorityTaskWoken) == pdPASS)
-            {
-                portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-            }
-            tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(now) - sched_begin_cycle);
-            return;
-        }
+        tt.rt[i].state = RT_INACTIVE;
+        tt_kill_clear(i);
+        tt.rt[i].run_timing_active = 0u;
     }
 
-    /* Slack: spawn SRT if CPU free */
-    if (cpu_busy == 0u && tt.srt.count > 0u)
+    prvTTAccumulateSchedulerCyclesFromISR(xNow, ulSchedBeginCycle);
+    tt_metrics_finalize_frame_from_isr(xNow, tt_cycle_from_tick_isr(xNow));
+
+    tt.major_start_tick = xNow;
+    tt.running_task_idx = -1;
+
+    for (uint8_t sf = 0u; sf < TT_SUBFRAME_COUNT; sf++)
     {
-        uint16_t idx = (uint16_t)tt.srt.task_idx[tt.srt.srt_pos];
-
-        if (tt.rt[idx].state == RT_KILLED)
-        {
-            tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(now) - sched_begin_cycle);
-            return;
-        }
-
-        {
-            BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-            if (tt_release_task_from_isr(idx, sf, &xHigherPriorityTaskWoken) == pdPASS)
-            {
-                portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-            }
-        }
+        tt.cursor.next_hrt_pos[sf] = 0u;
     }
-    else if (tt.running_task_idx < 0 && tt.idle == 0u)
+    tt.srt.srt_pos = 0u;
+
+    if (tt.idle == 0u)
     {
         TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
         tt.idle = 1u;
     }
 
-    tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(now) - sched_begin_cycle);
+    return pdTRUE;
+}
+
+static void prvTTHandleRunningTaskStateFromISR(TickType_t xNow)
+{
+    if (tt.running_task_idx < 0)
+    {
+        return;
+    }
+
+    uint16_t idx = (uint16_t)tt.running_task_idx;
+
+    if (tt.rt[idx].type == TT_HRT)
+    {
+        TickType_t xEndAbs = tt.major_start_tick + tt.rt[idx].end_tick;
+
+        if ((tt.rt[idx].state == RT_RUNNING) && (xNow >= xEndAbs))
+        {
+            tt_metrics_record_runtime_stop(idx, tt_cycle_from_tick_isr(xNow));
+            tt_kill_set(idx);
+            tt.rt[idx].state = RT_KILLED;
+            TT_TraceLogFromISR(TT_TRACE_DEADLINE_MISS, idx, (uint16_t)tt.rt[idx].end_tick);
+            TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, idx, TT_TERM_DEADLINE_MISS);
+            vTT_ErrorHook(TT_ERR_RT_DEADLINE_MISS, idx, xNow);
+            tt.running_task_idx = -1;
+            return;
+        }
+    }
+
+    if (tt.rt[idx].state == RT_DONE)
+    {
+        tt.running_task_idx = -1;
+        if (tt.rt[idx].type == TT_SRT)
+        {
+            tt_srt_advance();
+        }
+    }
+}
+
+static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow, uint32_t ulSchedBeginCycle)
+{
+    TT_SubframeHrtList *list = &tt.table.hrt[sf];
+    uint8_t pos = tt.cursor.next_hrt_pos[sf];
+    uint8_t cpu_busy = (tt.running_task_idx >= 0) ? 1u : 0u;
+
+    if (pos >= list->count)
+    {
+        return pdFALSE;
+    }
+
+    uint16_t idx = (uint16_t)list->task_idx[pos];
+    TickType_t xStartAbs = tt.major_start_tick + tt.rt[idx].start_tick;
+
+    if ((xNow >= xStartAbs) && (tt.running_task_idx >= 0))
+    {
+        uint16_t running_idx = (uint16_t)tt.running_task_idx;
+
+        if (tt.rt[running_idx].type == TT_SRT)
+        {
+            tt_metrics_record_runtime_stop(running_idx, tt_cycle_from_tick_isr(xNow));
+            tt_kill_set(running_idx);
+            tt.rt[running_idx].state = RT_KILLED;
+            TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, running_idx, TT_TERM_PREEMPTED_BY_HRT);
+            tt.running_task_idx = -1;
+            tt_srt_advance();
+        }
+    }
+
+    cpu_busy = (tt.running_task_idx >= 0) ? 1u : 0u;
+    if ((xNow < xStartAbs) || (cpu_busy != 0u))
+    {
+        return pdFALSE;
+    }
+
+    {
+        BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+        tt.cursor.next_hrt_pos[sf] = (uint8_t)(pos + 1u);
+        if (prvTTReleaseTaskFromISR(idx, sf, &xHigherPriorityTaskWoken) == pdPASS)
+        {
+            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+        }
+    }
+
+    prvTTAccumulateSchedulerCyclesFromISR(xNow, ulSchedBeginCycle);
+    return pdTRUE;
+}
+
+static void prvTTTryDispatchSrtFromISR(uint8_t sf, TickType_t xNow)
+{
+    (void)sf;
+
+    if ((tt.running_task_idx >= 0) || (tt.srt.count == 0u))
+    {
+        if ((tt.running_task_idx < 0) && (tt.idle == 0u))
+        {
+            TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
+            tt.idle = 1u;
+        }
+        return;
+    }
+
+    uint16_t idx = (uint16_t)tt.srt.task_idx[tt.srt.srt_pos];
+    if (tt.rt[idx].state == RT_KILLED)
+    {
+        return;
+    }
+
+    {
+        BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+        if (prvTTReleaseTaskFromISR(idx, sf, &xHigherPriorityTaskWoken) == pdPASS)
+        {
+            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+        }
+    }
+
+    (void)xNow;
+}
+
+/* =========================
+ * Tick hook: scheduling core (ISR context)
+ * ========================= */
+void vTT_TickHook(void)
+{
+    TickType_t xNow = xTaskGetTickCountFromISR();
+    uint32_t ulSchedBeginCycle = tt_cycle_from_tick_isr(xNow);
+
+    if (tt.configured == 0u)
+    {
+        return;
+    }
+
+    {
+        TickType_t xDelta = xNow - tt.major_start_tick;
+        TickType_t xMajorLen = tt_major_ticks();
+        TickType_t xSubframeLen = tt_subframe_ticks();
+
+        if ((xMajorLen == 0u) || (xSubframeLen == 0u))
+        {
+            vTT_ErrorHook(TT_ERR_CFG_TIME_BOUNDS, 0u, xNow);
+            prvTTAccumulateSchedulerCyclesFromISR(xNow, ulSchedBeginCycle);
+            return;
+        }
+
+        if (xDelta >= xMajorLen)
+        {
+            (void)prvTTHandleMajorFrameBoundaryFromISR(xNow, ulSchedBeginCycle);
+            return;
+        }
+
+        {
+            uint8_t sf = (uint8_t)(xDelta / xSubframeLen);
+            if (sf >= TT_SUBFRAME_COUNT)
+            {
+                sf = (TT_SUBFRAME_COUNT - 1u);
+            }
+
+            prvTTHandleRunningTaskStateFromISR(xNow);
+
+            if (prvTTTryDispatchHrtFromISR(sf, xNow, ulSchedBeginCycle) == pdTRUE)
+            {
+                return;
+            }
+
+            prvTTTryDispatchSrtFromISR(sf, xNow);
+        }
+    }
+
+    prvTTAccumulateSchedulerCyclesFromISR(xNow, ulSchedBeginCycle);
 }

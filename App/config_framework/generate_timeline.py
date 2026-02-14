@@ -202,7 +202,7 @@ def _analyze(cfg: Dict) -> AnalysisResult:
     srt_tasks = sorted([t for t in tasks if t.task_type == "SRT"], key=lambda t: (t.srt_order, t.name))
 
     if len(tasks) > 8:
-        warnings.append("More than 8 tasks configured: overhead requirement (<=10% CPU for <=8 tasks) may not apply")
+        errors.append("task_count exceeds course limit: maximum 8 tasks are allowed")
 
     hrt_by_sf: Dict[int, List[TaskSpec]] = {sf: [] for sf in range(max(subframe_count, 1))}
     for task in hrt_tasks:

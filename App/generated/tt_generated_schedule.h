@@ -15,7 +15,7 @@
 #define TT_GENERATED_MAJOR_US (50000u)
 #define TT_GENERATED_SUBFRAME_COUNT (5u)
 #define TT_GENERATED_SUBFRAME_US (10000u)
-#define TT_GENERATED_TASK_COUNT (26u)
+#define TT_GENERATED_TASK_COUNT (8u)
 
 extern const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ];
 extern const uint16_t usGeneratedTimelineTaskCount;
