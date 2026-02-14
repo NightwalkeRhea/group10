@@ -19,9 +19,9 @@
  *  Time-triggered task set
  *
  *  Each task:
- *   - executes once (single job)
+ *   - executes one job per release
  *   - does NOT self-reschedule
- *   - terminates at the end of execution
+ *   - returns to scheduler parking point at the end of execution
  *   - is released by the TT scheduler
  * ========================= */
 

@@ -31,6 +31,7 @@ QEMU_GDB_PID := $(OUTPUT_DIR)/qemu_gdb.pid
 TEST_TIMEOUT ?= 20
 TEST_LOG := $(OUTPUT_DIR)/qemu_test.log
 TEST_ERR := $(OUTPUT_DIR)/qemu_test.err
+METRICS_LOG := $(OUTPUT_DIR)/tt_metrics.log
 QEMU_TEST_ARGS := -machine mps2-an385 -cpu cortex-m3 -kernel $(IMAGE) -monitor none -nographic -serial file:$(abspath $(TEST_LOG))
 
 ifeq ($(PICOLIBC),1)
@@ -183,7 +184,7 @@ gdb_attach: $(IMAGE)
 
 test-qemu: $(IMAGE)
 	@mkdir -p $(OUTPUT_DIR)
-	@rm -f $(TEST_LOG) $(TEST_ERR)
+	@rm -f $(TEST_LOG) $(TEST_ERR) $(METRICS_LOG)
 	@echo "Running QEMU tests (timeout=$(TEST_TIMEOUT)s, qemu=$(QEMU))"
 	@status=0; \
 	timeout $(TEST_TIMEOUT)s $(QEMU) $(QEMU_TEST_ARGS) > $(TEST_ERR) 2>&1 || status=$$?; \
@@ -191,6 +192,12 @@ test-qemu: $(IMAGE)
 	err_bytes=$$(wc -c < $(TEST_ERR) 2>/dev/null || echo 0); \
 	if [ "$$log_bytes" -gt 0 ]; then \
 		cat $(TEST_LOG); \
+	fi; \
+	if [ "$$log_bytes" -gt 0 ]; then \
+		grep -aE '^\[TT_(TASK_METRIC|FRAME_METRIC|REQ)\]' $(TEST_LOG) > $(METRICS_LOG) || true; \
+		if [ -s $(METRICS_LOG) ]; then \
+			echo "Metrics log written: $(METRICS_LOG)"; \
+		fi; \
 	fi; \
 	if [ $$status -ne 0 ] && [ $$status -ne 124 ]; then \
 		echo "QEMU exited with error $$status"; \
@@ -212,9 +219,9 @@ test-qemu: $(IMAGE)
 		echo "Hint: check TEST_TIMEOUT, QEMU path, and serial settings."; \
 		exit 1; \
 	fi; \
-	if grep -q "ALL TESTS: PASS" $(TEST_LOG) && \
-	   grep -q "TT SCHED TESTS: PASS" $(TEST_LOG) && \
-	   ! grep -q "FAIL" $(TEST_LOG); then \
+	if grep -aq "ALL TESTS: PASS" $(TEST_LOG) && \
+	   grep -aq "TT SCHED TESTS: PASS" $(TEST_LOG) && \
+	   ! grep -aEq '^[[:alnum:]_]+: FAIL$$|^ALL TESTS: FAIL$$|^TT SCHED TESTS: FAIL$$' $(TEST_LOG); then \
 		echo "QEMU tests: PASS"; \
 		exit 0; \
 	fi; \

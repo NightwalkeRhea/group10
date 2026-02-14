@@ -59,9 +59,13 @@ void vTask1_InputScan(void *arg)
     busy_wait(8000u); /* ~0.8 ms WCET */
 
     if (vTT_KillRequested(id))
+    {
         vTT_MarkDoneAndPark(id);
+        return;
+    }
 
     vTT_MarkDoneAndPark(id);
+    return;
 }
 
 /* T2 — Debounce & Filtering */
@@ -78,9 +82,13 @@ void vTask2_Debounce(void *arg)
     busy_wait(10000u); /* ~1.0 ms */
 
     if (vTT_KillRequested(id))
+    {
         vTT_MarkDoneAndPark(id);
+        return;
+    }
 
     vTT_MarkDoneAndPark(id);
+    return;
 }
 
 /* T3 — Local Input Processing */
@@ -97,9 +105,13 @@ void vTask3_LocalProcessing(void *arg)
     busy_wait(12000u); /* ~1.2 ms */
 
     if (vTT_KillRequested(id))
+    {
         vTT_MarkDoneAndPark(id);
+        return;
+    }
 
     vTT_MarkDoneAndPark(id);
+    return;
 }
 
 /* T4 — CAN RX Processing */
@@ -116,9 +128,13 @@ void vTask4_CANRX(void *arg)
     busy_wait(10000u); /* 0.8–1.5 ms */
 
     if (vTT_KillRequested(id))
+    {
         vTT_MarkDoneAndPark(id);
+        return;
+    }
 
     vTT_MarkDoneAndPark(id);
+    return;
 }
 
 /* T5 — Body Logic */
@@ -135,9 +151,13 @@ void vTask5_BodyLogic(void *arg)
     busy_wait(15000u); /* ~1.5 ms */
 
     if (vTT_KillRequested(id))
+    {
         vTT_MarkDoneAndPark(id);
+        return;
+    }
 
     vTT_MarkDoneAndPark(id);
+    return;
 }
 
 /* T6 — Output & Actuation */
@@ -154,9 +174,13 @@ void vTask6_Output(void *arg)
     busy_wait(10000u); /* ~1.0 ms */
 
     if (vTT_KillRequested(id))
+    {
         vTT_MarkDoneAndPark(id);
+        return;
+    }
 
     vTT_MarkDoneAndPark(id);
+    return;
 }
 
 /* =========================
@@ -174,9 +198,13 @@ void vTask7_Diagnostics(void *arg)
     busy_wait(8000u); /* ~0.8 ms */
 
     if (vTT_KillRequested(id))
+    {
         vTT_MarkDoneAndPark(id);
+        return;
+    }
 
     vTT_MarkDoneAndPark(id);
+    return;
 }
 
 /* T8 — Event Logging */
@@ -189,7 +217,11 @@ void vTask8_Logging(void *arg)
     busy_wait(10000u); /* ~1.0 ms */
 
     if (vTT_KillRequested(id))
+    {
         vTT_MarkDoneAndPark(id);
+        return;
+    }
 
     vTT_MarkDoneAndPark(id);
+    return;
 }

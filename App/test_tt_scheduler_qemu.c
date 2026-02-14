@@ -28,6 +28,7 @@ static volatile uint32_t ulQuickTask1Runs = 0U;
 static volatile uint32_t ulSrtStarts = 0U;
 static volatile uint32_t ulHrtPreemptRuns = 0U;
 static volatile uint32_t ulFrameRuns = 0U;
+static volatile uint32_t ulOverheadRuns = 0U;
 
 /* Trace probes captured by sink callback. */
 static volatile uint32_t ulSawStartTask0 = 0U;
@@ -128,6 +129,38 @@ static BaseType_t prvWaitUntil( volatile const uint32_t * pulValue,
     return pdTRUE;
 }
 
+static BaseType_t prvWaitForMetricsFrame( uint32_t ulMinFrameIndex,
+                                          TT_RuntimeMetricsSummary * pxOut,
+                                          TickType_t xTimeoutTicks )
+{
+    const TickType_t xStart = xTaskGetTickCount();
+    TT_RuntimeMetricsSummary xSummary;
+
+    if( pxOut == NULL )
+    {
+        return pdFALSE;
+    }
+
+    for( ; ; )
+    {
+        if( xTT_GetLatestMetricsSummary( &xSummary ) == pdPASS )
+        {
+            if( xSummary.frame_index >= ulMinFrameIndex )
+            {
+                *pxOut = xSummary;
+                return pdTRUE;
+            }
+        }
+
+        if( ( xTaskGetTickCount() - xStart ) > xTimeoutTicks )
+        {
+            return pdFALSE;
+        }
+
+        vTaskDelay( 1U );
+    }
+}
+
 static void prvNominalTask( void * pvArg )
 {
     const uint16_t usMyId = vTT_GetMyId();
@@ -136,6 +169,7 @@ static void prvNominalTask( void * pvArg )
 
     ulNominalRuns++;
     vTT_MarkDoneAndPark( usMyId );
+    return;
 }
 
 static void prvOverrunTask( void * pvArg )
@@ -151,6 +185,7 @@ static void prvOverrunTask( void * pvArg )
         if( vTT_KillRequested( usMyId ) != 0U )
         {
             vTT_MarkDoneAndPark( usMyId );
+            return;
         }
 
         taskYIELD();
@@ -165,6 +200,7 @@ static void prvQuickTask0( void * pvArg )
 
     ulQuickTask0Runs++;
     vTT_MarkDoneAndPark( usMyId );
+    return;
 }
 
 static void prvQuickTask1( void * pvArg )
@@ -175,6 +211,7 @@ static void prvQuickTask1( void * pvArg )
 
     ulQuickTask1Runs++;
     vTT_MarkDoneAndPark( usMyId );
+    return;
 }
 
 static void prvSrtSpinTask( void * pvArg )
@@ -190,6 +227,7 @@ static void prvSrtSpinTask( void * pvArg )
         if( vTT_KillRequested( usMyId ) != 0U )
         {
             vTT_MarkDoneAndPark( usMyId );
+            return;
         }
 
         taskYIELD();
@@ -204,6 +242,7 @@ static void prvHrtPreemptTask( void * pvArg )
 
     ulHrtPreemptRuns++;
     vTT_MarkDoneAndPark( usMyId );
+    return;
 }
 
 static void prvFrameRepeatTask( void * pvArg )
@@ -214,6 +253,18 @@ static void prvFrameRepeatTask( void * pvArg )
 
     ulFrameRuns++;
     vTT_MarkDoneAndPark( usMyId );
+    return;
+}
+
+static void prvOverheadTask( void * pvArg )
+{
+    const uint16_t usMyId = vTT_GetMyId();
+
+    ( void ) pvArg;
+
+    ulOverheadRuns++;
+    vTT_MarkDoneAndPark( usMyId );
+    return;
 }
 
 static int prvTestCfgRejectsNullCfg( void )
@@ -715,6 +766,58 @@ static int prvTestJitterConsistency( void )
     return 0;
 }
 
+static int prvTestCpuOverheadRequirement8Tasks( void )
+{
+    TT_ErrorCode xErr = TT_ERR_NONE;
+    TT_RuntimeMetricsSummary xSummary;
+    const TT_TaskCfg xCfg[] =
+    {
+        { .task_name = "OVH0", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 0U,    .end_us = 1000U },
+        { .task_name = "OVH1", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 1000U, .end_us = 2000U },
+        { .task_name = "OVH2", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 2000U, .end_us = 3000U },
+        { .task_name = "OVH3", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 3000U, .end_us = 4000U },
+        { .task_name = "OVH4", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 4000U, .end_us = 5000U },
+        { .task_name = "OVH5", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 5000U, .end_us = 6000U },
+        { .task_name = "OVH6", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 6000U, .end_us = 7000U },
+        { .task_name = "OVH7", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 7000U, .end_us = 8000U }
+    };
+
+    ulOverheadRuns = 0U;
+    TT_ErrorClear();
+    TT_TraceClear();
+    prvResetTraceProbes();
+    TT_TraceSetSink( prvTraceSink, NULL );
+
+    if( xTT_ConfigureScheduler( xCfg, ( uint16_t ) ( sizeof( xCfg ) / sizeof( xCfg[ 0 ] ) ), &xErr ) != pdPASS )
+    {
+        return 1;
+    }
+
+    vTT_Start();
+
+    if( prvWaitUntil( &ulOverheadRuns, 16U, pdMS_TO_TICKS( 800U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitForMetricsFrame( 1U, &xSummary, pdMS_TO_TICKS( 500U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( xSummary.task_count > TT_CPU_OVERHEAD_TASK_LIMIT )
+    {
+        return 1;
+    }
+
+    if( xSummary.cpu_overhead_x100 > ( TT_CPU_OVERHEAD_MAX_PCT * 100U ) )
+    {
+        return 1;
+    }
+
+    return 0;
+}
+
 typedef int ( * TT_TestFn_t )( void );
 
 static int prvRunOne( const char * pcName,
@@ -771,6 +874,9 @@ int iTTSchedulerRunTests( void )
     if( iRc != 0 ) { return iRc; }
 
     iRc = prvRunOne( "TTSchedJitter", prvTestJitterConsistency );
+    if( iRc != 0 ) { return iRc; }
+
+    iRc = prvRunOne( "TTSchedCpuOverhead8", prvTestCpuOverheadRequirement8Tasks );
     if( iRc != 0 ) { return iRc; }
 
     printf( "TT SCHED TESTS: PASS\n" );

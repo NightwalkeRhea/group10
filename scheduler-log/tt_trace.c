@@ -12,6 +12,10 @@
 #include "tt_trace.h"
 #include <stddef.h>
 
+__attribute__((weak)) void vTT_MetricsDrain(void)
+{
+}
+
 static TT_TraceEvent tt_trace_buf[TT_TRACE_LEN];
 static volatile uint16_t tt_trace_head = 0;
 static volatile uint16_t tt_trace_tail = 0;
@@ -133,6 +137,7 @@ void vTT_TraceDrainTask(void *arg)
         }
         else
         {
+            vTT_MetricsDrain();
             vTaskDelay((TickType_t)TT_TRACE_DRAIN_PERIOD_TICKS);
         }
     }

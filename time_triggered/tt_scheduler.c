@@ -17,6 +17,9 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#include "core_cm3.h"
+
+#include <stdio.h>
 #include <string.h>
 
 /* =========================
@@ -81,9 +84,14 @@ typedef struct
 {
     TaskHandle_t handle;
     TT_RunState state;
+    TT_TaskType type;
 
     TickType_t start_tick; /* cached from cfg.start_us */
     TickType_t end_tick;   /* cached from cfg.end_us   */
+
+    uint32_t run_start_cycle;
+    uint8_t run_timing_active;
+    uint8_t last_release_minor_frame;
 } TT_TaskRt;
 
 typedef struct
@@ -122,10 +130,30 @@ typedef struct
     TickType_t major_start_tick;
 
     int16_t running_task_idx; /* -1 if none */
-    int16_t pending_task_idx; /* -1 if no pending spawn request */
     uint8_t idle;
     uint8_t configured;
 } TT_Scheduler;
+
+typedef struct
+{
+    uint32_t runtime_cycles;
+    uint16_t release_count;
+    uint8_t jitter_samples;
+    uint8_t last_minor_frame;
+    TickType_t jitter_last_ticks;
+    TickType_t jitter_max_ticks;
+} TT_TaskMetricsFrame;
+
+typedef struct
+{
+    uint32_t frame_index;
+    TickType_t start_tick;
+    TickType_t end_tick;
+    uint32_t start_cycle;
+    uint32_t scheduler_cycles;
+    uint32_t total_cycles;
+    TickType_t max_jitter_ticks;
+} TT_FrameMetrics;
 
 /* =========================
  *  Static scheduler state
@@ -134,6 +162,7 @@ static TT_Scheduler tt;
 static TT_TaskRt tt_rt[TT_MAX_TASKS];
 static StaticTask_t tt_task_tcbs[TT_MAX_TASKS];
 static StackType_t tt_task_stacks[TT_MAX_TASKS][TT_TASK_STACK_WORDS];
+static uint16_t tt_task_ids[TT_MAX_TASKS];
 
 /* Pending terminations bitset (set in ISR, executed by cleanup task) */
 static volatile uint32_t tt_kill_mask[(TT_MAX_TASKS + 31u) / 32u];
@@ -145,10 +174,15 @@ static StaticTask_t tt_trace_drain_tcb;
 static StackType_t tt_trace_drain_stack[TT_TRACE_DRAIN_TASK_STACK_WORDS];
 static TaskHandle_t tt_trace_drain_handle = NULL;
 
-/* Dispatcher task objects: deferred task creation outside ISR context. */
-static StaticTask_t tt_dispatch_tcb;
-static StackType_t tt_dispatch_stack[TT_CLEANUP_TASK_STACK_WORDS];
-static TaskHandle_t tt_dispatch_handle = NULL;
+static TT_TaskMetricsFrame tt_metrics_active[TT_MAX_TASKS];
+static TT_TaskMetricsFrame tt_metrics_report[TT_MAX_TASKS];
+static TT_FrameMetrics tt_frame_active;
+static TT_FrameMetrics tt_frame_report;
+static volatile uint8_t tt_metrics_report_pending = 0u;
+static volatile uint32_t tt_metrics_reports_dropped = 0u;
+static TT_RuntimeMetricsSummary tt_metrics_summary;
+static volatile uint8_t tt_metrics_summary_valid = 0u;
+static uint8_t tt_cycles_enabled = 0u;
 
 /* =========================
  * Helpers
@@ -161,6 +195,218 @@ static TickType_t tt_us_to_ticks(uint32_t us)
 
 static TickType_t tt_major_ticks(void) { return tt_us_to_ticks(TT_MAJOR_US); }
 static TickType_t tt_subframe_ticks(void) { return tt_us_to_ticks(TT_SUBFRAME_US); }
+
+static uint32_t tt_us_to_cycles(uint32_t us)
+{
+    uint64_t num = (uint64_t)us * (uint64_t)configCPU_CLOCK_HZ;
+    return (uint32_t)(num / 1000000ull);
+}
+
+static uint32_t tt_cycles_to_us(uint32_t cycles)
+{
+    if (configCPU_CLOCK_HZ == 0u)
+    {
+        return 0u;
+    }
+
+    return (uint32_t)(((uint64_t)cycles * 1000000ull) / (uint64_t)configCPU_CLOCK_HZ);
+}
+
+static uint32_t tt_percent_x100(uint32_t part, uint32_t whole)
+{
+    if (whole == 0u)
+    {
+        return 0u;
+    }
+
+    return (uint32_t)(((uint64_t)part * 10000ull) / (uint64_t)whole);
+}
+
+static uint32_t tt_cycle_now_task(void)
+{
+    if (tt_cycles_enabled != 0u)
+    {
+        return DWT->CYCCNT;
+    }
+
+    {
+        TickType_t tick_a = xTaskGetTickCount();
+        uint32_t load = SysTick->LOAD + 1u;
+        uint32_t val = SysTick->VAL;
+        TickType_t tick_b = xTaskGetTickCount();
+
+        if (load == 0u)
+        {
+            return (uint32_t)tick_b * tt_us_to_cycles((uint32_t)(1000000u / configTICK_RATE_HZ));
+        }
+
+        if (tick_b != tick_a)
+        {
+            val = SysTick->VAL;
+            tick_a = tick_b;
+        }
+
+        return ((uint32_t)tick_a * load) + (load - val);
+    }
+}
+
+static uint32_t tt_cycle_from_tick_isr(TickType_t tick)
+{
+    if (tt_cycles_enabled != 0u)
+    {
+        return DWT->CYCCNT;
+    }
+
+    {
+        uint32_t load = SysTick->LOAD + 1u;
+        uint32_t val = SysTick->VAL;
+
+        if (load == 0u)
+        {
+            return (uint32_t)tick * tt_us_to_cycles((uint32_t)(1000000u / configTICK_RATE_HZ));
+        }
+
+        return ((uint32_t)tick * load) + (load - val);
+    }
+}
+
+static uint32_t tt_cycle_now_isr(void)
+{
+    return tt_cycle_from_tick_isr(xTaskGetTickCountFromISR());
+}
+
+static uint16_t tt_count_hrt_tasks(void);
+
+static void tt_enable_cycle_counter(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0u;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    tt_cycles_enabled = ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0u) ? 1u : 0u;
+}
+
+static void tt_metrics_reset_all(void)
+{
+    memset(tt_metrics_active, 0, sizeof(tt_metrics_active));
+    memset(tt_metrics_report, 0, sizeof(tt_metrics_report));
+    memset(&tt_frame_active, 0, sizeof(tt_frame_active));
+    memset(&tt_frame_report, 0, sizeof(tt_frame_report));
+    memset(&tt_metrics_summary, 0, sizeof(tt_metrics_summary));
+    tt_metrics_report_pending = 0u;
+    tt_metrics_reports_dropped = 0u;
+    tt_metrics_summary_valid = 0u;
+}
+
+static void tt_metrics_record_runtime_stop(uint16_t idx, uint32_t end_cycle)
+{
+    if ((idx >= tt.task_count) || (tt.rt[idx].run_timing_active == 0u))
+    {
+        return;
+    }
+
+    tt_metrics_active[idx].runtime_cycles += (end_cycle - tt.rt[idx].run_start_cycle);
+    tt.rt[idx].run_timing_active = 0u;
+}
+
+static void tt_metrics_record_release_from_isr(uint16_t idx,
+                                               TickType_t now,
+                                               uint8_t sf,
+                                               uint32_t release_cycle)
+{
+    TT_TaskMetricsFrame *m = &tt_metrics_active[idx];
+
+    m->release_count++;
+    m->last_minor_frame = sf;
+    tt.rt[idx].last_release_minor_frame = sf;
+    tt.rt[idx].run_start_cycle = release_cycle;
+    tt.rt[idx].run_timing_active = 1u;
+
+    if (tt.rt[idx].type == TT_HRT)
+    {
+        TickType_t expected = tt.major_start_tick + tt.rt[idx].start_tick;
+        TickType_t jitter = (now >= expected) ? (now - expected) : (expected - now);
+
+        m->jitter_last_ticks = jitter;
+        m->jitter_samples++;
+        if ((m->jitter_samples == 1u) || (jitter > m->jitter_max_ticks))
+        {
+            m->jitter_max_ticks = jitter;
+        }
+        if (jitter > tt_frame_active.max_jitter_ticks)
+        {
+            tt_frame_active.max_jitter_ticks = jitter;
+        }
+        if (jitter > (TickType_t)TT_MAX_RELEASE_JITTER_TICKS)
+        {
+            vTT_ErrorHook(TT_ERR_RT_RELEASE_JITTER, idx, now);
+        }
+    }
+}
+
+static uint8_t tt_metrics_should_report_frame(uint32_t frame_index)
+{
+    uint32_t period = (uint32_t)TT_METRICS_REPORT_EVERY_FRAMES;
+
+    if (period == 0u)
+    {
+        period = 1u;
+    }
+
+    return ((frame_index % period) == 0u) ? 1u : 0u;
+}
+
+static void tt_metrics_finalize_frame_from_isr(TickType_t frame_end_tick, uint32_t frame_end_cycle)
+{
+    uint16_t hrt_count;
+
+    tt_frame_active.end_tick = frame_end_tick;
+    tt_frame_active.total_cycles = frame_end_cycle - tt_frame_active.start_cycle;
+    hrt_count = tt_count_hrt_tasks();
+
+    tt_metrics_summary.frame_index = tt_frame_active.frame_index;
+    tt_metrics_summary.cpu_overhead_x100 =
+        tt_percent_x100(tt_frame_active.scheduler_cycles, tt_frame_active.total_cycles);
+    tt_metrics_summary.max_jitter_ticks = tt_frame_active.max_jitter_ticks;
+    tt_metrics_summary.task_count = tt.task_count;
+    tt_metrics_summary.hrt_count = hrt_count;
+    tt_metrics_summary_valid = 1u;
+
+    if (tt_metrics_should_report_frame(tt_frame_active.frame_index) != 0u)
+    {
+        if (tt_metrics_report_pending != 0u)
+        {
+            tt_metrics_reports_dropped++;
+        }
+
+        memcpy(&tt_frame_report, &tt_frame_active, sizeof(tt_frame_report));
+        memcpy(tt_metrics_report, tt_metrics_active, sizeof(tt_metrics_report));
+        tt_metrics_report_pending = 1u;
+    }
+
+    memset(tt_metrics_active, 0, sizeof(tt_metrics_active));
+    tt_frame_active.frame_index++;
+    tt_frame_active.start_tick = frame_end_tick;
+    tt_frame_active.end_tick = frame_end_tick;
+    tt_frame_active.start_cycle = frame_end_cycle;
+    tt_frame_active.scheduler_cycles = 0u;
+    tt_frame_active.total_cycles = 0u;
+    tt_frame_active.max_jitter_ticks = 0u;
+}
+
+static uint16_t tt_count_hrt_tasks(void)
+{
+    uint16_t count = 0u;
+
+    for (uint16_t i = 0u; i < tt.task_count; i++)
+    {
+        if (tt.rt[i].type == TT_HRT)
+        {
+            count++;
+        }
+    }
+
+    return count;
+}
 
 static BaseType_t tt_fail_cfg(TT_ErrorCode code, uint16_t task_id, TT_ErrorCode *out_error)
 {
@@ -236,8 +482,10 @@ static void prvTTTraceSink(const TT_TraceEvent *event, void *context)
     vTT_TraceEmit(event);
 }
 
-static BaseType_t tt_spawn_task(uint16_t idx, TT_TaskType type);
-static void tt_dispatch_task(void *arg);
+static void tt_worker_task(void *arg);
+static BaseType_t tt_release_task_from_isr(uint16_t idx,
+                                           uint8_t sf,
+                                           BaseType_t *pxHigherPriorityTaskWoken);
 /* wrapper to create task statically using TT task type -> FreeRTOS priority mapping. */
 static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
                                          const char *const pcName,
@@ -264,68 +512,69 @@ static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
                              pxTaskBuffer);
 }
 
-/* Spawn one TT task instance. */
-static BaseType_t tt_spawn_task(uint16_t idx, TT_TaskType type)
+static void tt_worker_task(void *arg)
 {
-    TaskHandle_t h;
+    const uint16_t idx = *(const uint16_t *)arg;
 
-    h = xTT_CreateTaskStatic(tt.cfg[idx].entry,
-                             tt.cfg[idx].task_name,
-                             TT_TASK_STACK_WORDS,
-                             tt.cfg[idx].arg,
-                             type,
-                             tt_task_stacks[idx],
-                             &tt_task_tcbs[idx]);
-    if (h == NULL)
+    configASSERT(idx < TT_MAX_TASKS);
+
+    for (;;)
+    {
+        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        if ((tt.configured == 0u) || (idx >= tt.task_count))
+        {
+            continue;
+        }
+
+        /* Release got cancelled before execution. */
+        if (tt_kill_is_set(idx) != 0u)
+        {
+            tt_kill_clear(idx);
+            tt.rt[idx].state = RT_INACTIVE;
+            continue;
+        }
+
+        tt.cfg[idx].entry(tt.cfg[idx].arg);
+
+        /* Safety: if a task function returns without explicitly parking, do it here. */
+        if ((tt.rt[idx].state == RT_RUNNING) || (tt.rt[idx].state == RT_KILLED))
+        {
+            vTT_MarkDone(idx);
+        }
+    }
+}
+
+static BaseType_t tt_release_task_from_isr(uint16_t idx, uint8_t sf, BaseType_t *pxHigherPriorityTaskWoken)
+{
+    TickType_t now = xTaskGetTickCountFromISR();
+    uint32_t release_cycle = tt_cycle_from_tick_isr(now);
+
+    if (idx >= tt.task_count)
     {
         return pdFAIL;
     }
 
-    tt.rt[idx].handle = h;
-    return pdPASS;
-}
-
-/* Deferred launcher that creates scheduled jobs in task context. */
-static void tt_dispatch_task(void *arg)
-{
-    (void)arg;
-
-    for (;;)
+    if (tt.rt[idx].handle == NULL)
     {
-        uint16_t idx;
-        BaseType_t ok;
-
-        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-
-        taskENTER_CRITICAL();
-        if (tt.pending_task_idx < 0)
-        {
-            taskEXIT_CRITICAL();
-            continue;
-        }
-
-        idx = (uint16_t)tt.pending_task_idx;
-        tt.pending_task_idx = -1;
-
-        /* Mark CPU as occupied before creation so the ISR path cannot queue
-         * another launch during this handoff window. */
-        tt.running_task_idx = (int16_t)idx;
-        tt.rt[idx].state = RT_RUNNING;
-        tt_kill_clear(idx);
-        taskEXIT_CRITICAL();
-
-        ok = tt_spawn_task(idx, tt.cfg[idx].type);
-        configASSERT(ok == pdPASS);
-
-        TT_TraceLog(TT_TRACE_TASK_START, idx, 0u);
-        if (tt.idle != 0u)
-        {
-            TT_TraceLog(TT_TRACE_IDLE_END, 0u, 0u);
-            tt.idle = 0u;
-        }
-
-        taskYIELD();
+        vTT_ErrorHook(TT_ERR_INVALID_HANDLE, idx, xTaskGetTickCountFromISR());
+        return pdFAIL;
     }
+
+    tt.running_task_idx = (int16_t)idx;
+    tt.rt[idx].state = RT_RUNNING;
+    tt_kill_clear(idx);
+    tt_metrics_record_release_from_isr(idx, now, sf, release_cycle);
+
+    TT_TraceLogFromISR(TT_TRACE_TASK_START, idx, 0u);
+    if (tt.idle != 0u)
+    {
+        TT_TraceLogFromISR(TT_TRACE_IDLE_END, 0u, 0u);
+        tt.idle = 0u;
+    }
+
+    vTaskNotifyGiveFromISR(tt.rt[idx].handle, pxHigherPriorityTaskWoken);
+    return pdPASS;
 }
 
 /* =========================
@@ -338,22 +587,175 @@ uint8_t vTT_KillRequested(uint16_t id) { return tt_kill_is_set(id); }
 /* Job completed: clear kill flag, mark DONE, emit end event. */
 void vTT_MarkDone(uint16_t id)
 {
+    uint32_t end_cycle;
+
+    if (id >= tt.task_count)
+    {
+        vTT_ErrorHook(TT_ERR_INVALID_HANDLE, id, xTaskGetTickCount());
+        return;
+    }
+
+    end_cycle = tt_cycle_now_task();
+
+    taskENTER_CRITICAL();
+    tt_metrics_record_runtime_stop(id, end_cycle);
     tt_kill_clear(id);
     tt.rt[id].state = RT_DONE;
+    taskEXIT_CRITICAL();
+
     TT_TraceLog(TT_TRACE_TASK_END, id, 0u);
 }
 
-/* In spawn/terminate mode we must really delete the task so its static
- * TCB/stack can be reused on the next release. */
+/* In persistent static mode this marks a job completion and returns to the
+ * worker wrapper, which will block until the next release notification. */
 void vTT_MarkDoneAndPark(uint16_t id)
 {
     vTT_MarkDone(id);
-    vTaskDelete(NULL);
+}
 
-    /* Safety fallback: if delete is stubbed in a host build, do not return. */
-    for (;;)
+void vTT_MetricsDrain(void)
+{
+#if (TT_TRACE_MODE == TT_TRACE_MODE_PRINTF_DRAIN)
+    TT_FrameMetrics frame;
+    TT_TaskMetricsFrame task_metrics[TT_MAX_TASKS];
+    TT_TaskType task_types[TT_MAX_TASKS];
+    uint16_t task_count;
+    uint16_t hrt_count;
+    uint32_t frame_overhead_x100;
+    uint32_t major_budget_cycles;
+    uint8_t report_ready = 0u;
+
+    taskENTER_CRITICAL();
+    if (tt_metrics_report_pending != 0u)
     {
+        frame = tt_frame_report;
+        memcpy(task_metrics, tt_metrics_report, sizeof(task_metrics));
+        task_count = tt.task_count;
+        for (uint16_t i = 0u; i < task_count; i++)
+        {
+            task_types[i] = tt.rt[i].type;
+        }
+        tt_metrics_report_pending = 0u;
+        report_ready = 1u;
     }
+    taskEXIT_CRITICAL();
+
+    if (report_ready == 0u)
+    {
+        return;
+    }
+
+    if (task_count < (uint16_t)TT_METRICS_MIN_TASKS_TO_PRINT)
+    {
+        return;
+    }
+
+    hrt_count = tt_count_hrt_tasks();
+    frame_overhead_x100 = tt_percent_x100(frame.scheduler_cycles, frame.total_cycles);
+    major_budget_cycles = tt_us_to_cycles(TT_MAJOR_US);
+
+    printf("[TT_FRAME_METRIC] frame=%u tick_start=%u tick_end=%u sched_us=%u total_us=%u cpu_overhead_x100=%u\n",
+           (unsigned)frame.frame_index,
+           (unsigned)frame.start_tick,
+           (unsigned)frame.end_tick,
+           (unsigned)tt_cycles_to_us(frame.scheduler_cycles),
+           (unsigned)tt_cycles_to_us(frame.total_cycles),
+           (unsigned)frame_overhead_x100);
+
+    for (uint16_t i = 0u; i < task_count; i++)
+    {
+        TT_TaskMetricsFrame *m = &task_metrics[i];
+        uint32_t runtime_us = tt_cycles_to_us(m->runtime_cycles);
+        uint32_t cpu_x100;
+        const char *jitter_status;
+
+        if (task_types[i] == TT_HRT)
+        {
+            uint32_t minor_budget_cycles = tt_us_to_cycles(TT_SUBFRAME_US);
+
+            cpu_x100 = tt_percent_x100(m->runtime_cycles, minor_budget_cycles);
+            jitter_status = (m->jitter_samples == 0u) ? "NO_SAMPLE" :
+                            (m->jitter_max_ticks <= (TickType_t)TT_MAX_RELEASE_JITTER_TICKS) ? "PASS" :
+                            "FAIL";
+
+            printf("[TT_TASK_METRIC] frame=%u minor=%u task=%u type=HRT runs=%u runtime_us=%u cpu_minor_x100=%u jitter_ticks=%u status=%s\n",
+                   (unsigned)frame.frame_index,
+                   (unsigned)m->last_minor_frame,
+                   (unsigned)i,
+                   (unsigned)m->release_count,
+                   (unsigned)runtime_us,
+                   (unsigned)cpu_x100,
+                   (unsigned)m->jitter_max_ticks,
+                   jitter_status);
+        }
+        else
+        {
+            cpu_x100 = tt_percent_x100(m->runtime_cycles, major_budget_cycles);
+            printf("[TT_TASK_METRIC] frame=%u minor=%u task=%u type=SRT runs=%u runtime_us=%u cpu_major_x100=%u jitter_ticks=NA status=PASS\n",
+                   (unsigned)frame.frame_index,
+                   (unsigned)m->last_minor_frame,
+                   (unsigned)i,
+                   (unsigned)m->release_count,
+                   (unsigned)runtime_us,
+                   (unsigned)cpu_x100);
+        }
+    }
+
+    printf("[TT_REQ] frame=%u release_jitter_le_%u_tick=%s max_jitter_ticks=%u\n",
+           (unsigned)frame.frame_index,
+           (unsigned)TT_MAX_RELEASE_JITTER_TICKS,
+           (frame.max_jitter_ticks <= (TickType_t)TT_MAX_RELEASE_JITTER_TICKS) ? "PASS" : "FAIL",
+           (unsigned)frame.max_jitter_ticks);
+
+    if (task_count <= (uint16_t)TT_CPU_OVERHEAD_TASK_LIMIT)
+    {
+        printf("[TT_REQ] frame=%u cpu_overhead_le_%u_pct=%s value_x100=%u tasks=%u hrt=%u\n",
+               (unsigned)frame.frame_index,
+               (unsigned)TT_CPU_OVERHEAD_MAX_PCT,
+               ((frame_overhead_x100 / 100u) <= (uint32_t)TT_CPU_OVERHEAD_MAX_PCT) ? "PASS" : "FAIL",
+               (unsigned)frame_overhead_x100,
+               (unsigned)task_count,
+               (unsigned)hrt_count);
+    }
+    else
+    {
+        printf("[TT_REQ] frame=%u cpu_overhead_le_%u_pct=NOT_APPLICABLE tasks=%u limit=%u hrt=%u\n",
+               (unsigned)frame.frame_index,
+               (unsigned)TT_CPU_OVERHEAD_MAX_PCT,
+               (unsigned)task_count,
+               (unsigned)TT_CPU_OVERHEAD_TASK_LIMIT,
+               (unsigned)hrt_count);
+    }
+
+    if (tt_metrics_reports_dropped != 0u)
+    {
+        printf("[TT_REQ] frame=%u metrics_reports_dropped=%u\n",
+               (unsigned)frame.frame_index,
+               (unsigned)tt_metrics_reports_dropped);
+    }
+#else
+    return;
+#endif
+}
+
+BaseType_t xTT_GetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary)
+{
+    BaseType_t rc = pdFAIL;
+
+    if (out_summary == NULL)
+    {
+        return pdFAIL;
+    }
+
+    taskENTER_CRITICAL();
+    if (tt_metrics_summary_valid != 0u)
+    {
+        *out_summary = tt_metrics_summary;
+        rc = pdPASS;
+    }
+    taskEXIT_CRITICAL();
+
+    return rc;
 }
 
 
@@ -363,7 +765,9 @@ void vTT_MarkDoneAndPark(uint16_t id)
  * ========================= */
 BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_ErrorCode *out_error)
 {
+    TaskHandle_t saved_handles[TT_MAX_TASKS];
     uint8_t hrt_count_per_sf[TT_SUBFRAME_COUNT];
+    uint16_t srt_count = 0u;
 
     if (out_error != NULL)
     {
@@ -407,23 +811,46 @@ BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT
                 return tt_fail_cfg(TT_ERR_CFG_TOO_MANY_HRT_IN_SUBFRAME, i, out_error);
             }
         }
+        else
+        {
+            srt_count++;
+            if (srt_count > TT_MAX_SRT)
+            {
+                return tt_fail_cfg(TT_ERR_CFG_TOO_MANY_SRT, i, out_error);
+            }
+        }
+    }
+
+    taskENTER_CRITICAL();
+
+    tt.configured = 0u;
+    tt.running_task_idx = -1;
+
+    for (uint16_t i = 0u; i < TT_MAX_TASKS; i++)
+    {
+        saved_handles[i] = tt_rt[i].handle;
     }
 
     memset(&tt, 0, sizeof(tt));
     memset(tt_rt, 0, sizeof(tt_rt));
+    for (uint16_t i = 0u; i < TT_MAX_TASKS; i++)
+    {
+        tt_rt[i].handle = saved_handles[i];
+    }
     memset((void *)tt_kill_mask, 0, sizeof(tt_kill_mask));
+    tt_metrics_reset_all();
 
     tt.cfg = cfg;
     tt.rt = tt_rt;
     tt.task_count = task_count;
     tt.running_task_idx = -1;
-    tt.pending_task_idx = -1;
     tt.idle = 1u;
 
     for (uint16_t i = 0; i < task_count; i++)
     {
-        tt.rt[i].handle = NULL;
         tt.rt[i].state = RT_INACTIVE;
+        tt.rt[i].type = cfg[i].type;
+        tt.rt[i].run_timing_active = 0u;
 
         tt.rt[i].start_tick = tt_us_to_ticks(cfg[i].start_us);
         tt.rt[i].end_tick = tt_us_to_ticks(cfg[i].end_us);
@@ -435,10 +862,6 @@ BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT
         }
         else
         {
-            if (tt.srt.count >= TT_MAX_SRT)
-            {
-                return tt_fail_cfg(TT_ERR_CFG_TOO_MANY_SRT, i, out_error);
-            }
             tt.srt.task_idx[tt.srt.count++] = (uint8_t)i;
         }
     }
@@ -459,6 +882,7 @@ BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT
             uint16_t idx = (uint16_t)L->task_idx[p];
             if ((has_prev != 0u) && (tt.rt[idx].start_tick < prev_end))
             {
+                taskEXIT_CRITICAL();
                 return tt_fail_cfg(TT_ERR_CFG_TIME_ORDER, idx, out_error);
             }
             prev_end = tt.rt[idx].end_tick;
@@ -470,6 +894,7 @@ BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT
 
     tt.srt.srt_pos = 0u;
     tt.configured = 1u;
+    taskEXIT_CRITICAL();
     return pdPASS;
 }
 
@@ -478,13 +903,9 @@ void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
     (void)xTT_ConfigureScheduler(cfg, task_count, NULL);
 }
 
-/* vTT_Start initializes and starts the TT (time-triggered) environment: 
-  * it verifies configuration (calling vTT_ErrorHook and returning if not configured), 
-  * clears all runtime slots to RT_INACTIVE for spawn/terminate mode, 
-  * ensures a dispatch task and a trace-drain task exist (creating them with xTaskCreateStatic if needed), and sets a default trace sink if none is installed. 
-  * It then initializes timeline state by recording major_start_tick, setting running_task_idx 
-  * and pending_task_idx to -1, marking idle, zeroing cursor.next_hrt_pos for each subframe, 
-  * and resetting srt.srt_pos. */
+/* vTT_Start initializes and starts the TT environment:
+ * it verifies configuration, ensures persistent static workers exist,
+ * ensures the trace drain task exists, and resets per-frame cursors. */
 void vTT_Start(void)
 {
     if (tt.configured == 0u)
@@ -493,20 +914,40 @@ void vTT_Start(void)
         return;
     }
 
-    /* In spawn/terminate mode, tasks are instantiated only at release time
-     * from vTT_TickHook(). Keep all runtime slots inactive here. */
+    tt_enable_cycle_counter();
+    tt_metrics_reset_all();
+
+    /* Persistent static tasks are created once and then released by notification. */
     for (uint16_t i = 0u; i < tt.task_count; i++)
     {
-        tt.rt[i].handle = NULL;
         tt.rt[i].state = RT_INACTIVE;
-    }
+        tt_kill_clear(i);
+        tt.rt[i].run_timing_active = 0u;
+        tt.rt[i].last_release_minor_frame = 0u;
 
-    if (tt_dispatch_handle == NULL)
-    {
-        tt_dispatch_handle =
-            xTaskCreateStatic(tt_dispatch_task, "TT_DISP", TT_CLEANUP_TASK_STACK_WORDS, NULL,
-                              TT_CLEANUP_PRIORITY, tt_dispatch_stack, &tt_dispatch_tcb);
-        configASSERT(tt_dispatch_handle != NULL);
+        if (tt.rt[i].handle == NULL)
+        {
+            tt_task_ids[i] = i;
+            tt.rt[i].handle =
+                xTT_CreateTaskStatic(tt_worker_task,
+                                     tt.cfg[i].task_name,
+                                     TT_TASK_STACK_WORDS,
+                                     &tt_task_ids[i],
+                                     tt.rt[i].type,
+                                     tt_task_stacks[i],
+                                     &tt_task_tcbs[i]);
+            configASSERT(tt.rt[i].handle != NULL);
+        }
+
+        /* Keep priorities aligned with configured task type across reconfigurations. */
+        if (tt.rt[i].type == TT_HRT)
+        {
+            vTaskPrioritySet(tt.rt[i].handle, TT_HRT_PRIORITY);
+        }
+        else
+        {
+            vTaskPrioritySet(tt.rt[i].handle, TT_SRT_PRIORITY);
+        }
     }
 
     if (TT_TraceHasSink() == 0u)
@@ -529,8 +970,15 @@ void vTT_Start(void)
     /* Initialize timeline */
     tt.major_start_tick = xTaskGetTickCount();
     tt.running_task_idx = -1;
-    tt.pending_task_idx = -1;
     tt.idle = 1u;
+
+    tt_frame_active.frame_index = 0u;
+    tt_frame_active.start_tick = tt.major_start_tick;
+    tt_frame_active.end_tick = tt.major_start_tick;
+    tt_frame_active.start_cycle = tt_cycle_now_task();
+    tt_frame_active.scheduler_cycles = 0u;
+    tt_frame_active.total_cycles = 0u;
+    tt_frame_active.max_jitter_ticks = 0u;
 
     for (uint8_t sf = 0; sf < TT_SUBFRAME_COUNT; sf++)
     {
@@ -545,6 +993,7 @@ void vTT_Start(void)
 void vTT_TickHook(void)
 {
     TickType_t now = xTaskGetTickCountFromISR();
+    uint32_t sched_begin_cycle = tt_cycle_from_tick_isr(now);
     /* ERROR HANDLE: The table is not configured, which can happen if we call 
      * vTT_TickHook before xTT_ConfigureScheduler */
     if (tt.configured == 0u)
@@ -560,6 +1009,7 @@ void vTT_TickHook(void)
     if (major_len == 0u || sf_len == 0u)
     {
         vTT_ErrorHook(TT_ERR_CFG_TIME_BOUNDS, 0u, now);
+        tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(now) - sched_begin_cycle);
         return;
     }
 
@@ -572,21 +1022,15 @@ void vTT_TickHook(void)
         if (tt.running_task_idx >= 0)
         {
             uint16_t ridx = (uint16_t)tt.running_task_idx;
+            tt_metrics_record_runtime_stop(ridx, tt_cycle_from_tick_isr(now));
             tt_kill_set(ridx);
             tt.rt[ridx].state = RT_KILLED;
             TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, ridx, TT_TERM_FRAME_BOUNDARY);
             
-            if (tt.cfg[ridx].type == TT_SRT)
+            if (tt.rt[ridx].type == TT_SRT)
                 tt_srt_advance();   //TODO: Vito what's the logic? why are we advancing when major cylce is done? 
                 // shouldn't we use tt.srt.srt_pos = 0u; // Reset SRT position at major cycle boundary?
         }
-        /* If still pending tasks after major cycle, rollover. */
-        if (tt.pending_task_idx >= 0)
-        {
-            tt_kill_set((uint16_t)tt.pending_task_idx);
-            tt.pending_task_idx = -1;
-        }
-
         /* Reset per-frame runtime state for all non-running slots. */
         for (uint16_t i = 0u; i < tt.task_count; i++)
         {
@@ -596,10 +1040,14 @@ void vTT_TickHook(void)
             }
 
             tt.rt[i].state = RT_INACTIVE;
-            tt.rt[i].handle = NULL;
             tt_kill_clear(i);
+            tt.rt[i].run_timing_active = 0u;
         }
 
+        tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(now) - sched_begin_cycle);
+        tt_metrics_finalize_frame_from_isr(now, tt_cycle_from_tick_isr(now));
+
+        tt.major_start_tick = now;
         tt.running_task_idx = -1;
         /* Reset sub frame index */
         for (uint8_t sfi = 0; sfi < TT_SUBFRAME_COUNT; sfi++)
@@ -626,11 +1074,12 @@ void vTT_TickHook(void)
     {
         uint16_t ridx = (uint16_t)tt.running_task_idx;
 
-        if (tt.cfg[ridx].type == TT_HRT)
+        if (tt.rt[ridx].type == TT_HRT)
         {
             TickType_t end_abs = tt.major_start_tick + tt.rt[ridx].end_tick;
             if ((tt.rt[ridx].state == RT_RUNNING) && (now >= end_abs))
             {
+                tt_metrics_record_runtime_stop(ridx, tt_cycle_from_tick_isr(now));
                 tt_kill_set(ridx); /* delete by cleanup */
                 tt.rt[ridx].state = RT_KILLED;
                 TT_TraceLogFromISR(TT_TRACE_DEADLINE_MISS, ridx, (uint16_t)tt.rt[ridx].end_tick);
@@ -644,7 +1093,7 @@ void vTT_TickHook(void)
         if (tt.rt[ridx].state == RT_DONE)
         {
             tt.running_task_idx = -1;
-            if (tt.cfg[ridx].type == TT_SRT)
+            if (tt.rt[ridx].type == TT_SRT)
                 tt_srt_advance();
         }
     }
@@ -652,7 +1101,7 @@ void vTT_TickHook(void)
     /* Check next HRT due in this subframe */
     TT_SubframeHrtList *list = &tt.table.hrt[sf];
     uint8_t pos = tt.cursor.next_hrt_pos[sf];
-    uint8_t cpu_busy = (tt.running_task_idx >= 0 || tt.pending_task_idx >= 0) ? 1u : 0u;
+    uint8_t cpu_busy = (tt.running_task_idx >= 0) ? 1u : 0u;
 
     if (pos < list->count)
     {
@@ -664,8 +1113,9 @@ void vTT_TickHook(void)
         {
             uint16_t ridx = (uint16_t)tt.running_task_idx;
             
-            if (tt.cfg[ridx].type == TT_SRT)
+            if (tt.rt[ridx].type == TT_SRT)
             {
+                tt_metrics_record_runtime_stop(ridx, tt_cycle_from_tick_isr(now));
                 tt_kill_set(ridx);
                 tt.rt[ridx].state = RT_KILLED;
                 TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, ridx, TT_TERM_PREEMPTED_BY_HRT);
@@ -674,22 +1124,18 @@ void vTT_TickHook(void)
             }
         }
         /* Vito: HUMANIZE THIS change var type to basetye and assign it to pdtrue or pdfalse*/
-        cpu_busy = (tt.running_task_idx >= 0 || tt.pending_task_idx >= 0) ? 1u : 0u;
+        cpu_busy = (tt.running_task_idx >= 0) ? 1u : 0u;
 
-        /* Dispatch HRT if CPU free: it queues and triggers a deferred launch safely.*/
+        /* Dispatch HRT if CPU free. */
         if (now >= start_abs && cpu_busy == 0u)
         {
+            BaseType_t xHigherPriorityTaskWoken = pdFALSE;
             tt.cursor.next_hrt_pos[sf] = (uint8_t)(pos + 1u);
-            tt.pending_task_idx = (int16_t)idx;
-            tt.rt[idx].state = RT_INACTIVE;
-            tt_kill_clear(idx);
-
-            if (tt_dispatch_handle != NULL)
+            if (tt_release_task_from_isr(idx, sf, &xHigherPriorityTaskWoken) == pdPASS)
             {
-                BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-                vTaskNotifyGiveFromISR(tt_dispatch_handle, &xHigherPriorityTaskWoken);
                 portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
             }
+            tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(now) - sched_begin_cycle);
             return;
         }
     }
@@ -700,21 +1146,24 @@ void vTT_TickHook(void)
         uint16_t idx = (uint16_t)tt.srt.task_idx[tt.srt.srt_pos];
 
         if (tt.rt[idx].state == RT_KILLED)
+        {
+            tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(now) - sched_begin_cycle);
             return;
+        }
 
-        tt.pending_task_idx = (int16_t)idx;
-        tt.rt[idx].state = RT_INACTIVE;
-        tt_kill_clear(idx);
-        if (tt_dispatch_handle != NULL)
         {
             BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-            vTaskNotifyGiveFromISR(tt_dispatch_handle, &xHigherPriorityTaskWoken);
-            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+            if (tt_release_task_from_isr(idx, sf, &xHigherPriorityTaskWoken) == pdPASS)
+            {
+                portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+            }
         }
     }
-    else if (tt.running_task_idx < 0 && tt.pending_task_idx < 0 && tt.idle == 0u)
+    else if (tt.running_task_idx < 0 && tt.idle == 0u)
     {
         TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
         tt.idle = 1u;
     }
+
+    tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(now) - sched_begin_cycle);
 }

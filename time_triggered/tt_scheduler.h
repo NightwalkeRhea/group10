@@ -79,6 +79,19 @@ void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count);
 
 void vTT_Start(void);
 
+/* Runtime metrics snapshot for requirement checks. cpu_overhead_x100 is
+ * percentage scaled by 100 (e.g., 523 => 5.23%). */
+typedef struct
+{
+    uint32_t frame_index;
+    uint32_t cpu_overhead_x100;
+    TickType_t max_jitter_ticks;
+    uint16_t task_count;
+    uint16_t hrt_count;
+} TT_RuntimeMetricsSummary;
+
+BaseType_t xTT_GetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary);
+
 /* =========================
  *  FreeRTOS integration
  * ========================= */
@@ -87,5 +100,8 @@ void vTT_ErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick);
 
 /* Optional trace export hook (weak). Override to print/serialize trace events. */
 void vTT_TraceEmit(const TT_TraceEvent *event);
+
+/* Periodic metrics drain hook (called by trace drain task). */
+void vTT_MetricsDrain(void);
 
 #endif /* TT_SCHEDULER_H */

@@ -40,9 +40,9 @@
  *  Stack sizes (words)
  * ========================= */
 
-#define TT_TASK_STACK_WORDS (256u)
-#define TT_CLEANUP_TASK_STACK_WORDS (256u)
-#define TT_TRACE_DRAIN_TASK_STACK_WORDS (256u)
+#define TT_TASK_STACK_WORDS (1024u)
+#define TT_CLEANUP_TASK_STACK_WORDS (1024u)
+#define TT_TRACE_DRAIN_TASK_STACK_WORDS (1024u)
 
 /* =========================
  *  Priorities
@@ -61,5 +61,15 @@
 
 /* Release jitter requirement: <= 1 tick. */
 #define TT_MAX_RELEASE_JITTER_TICKS (1u)
+
+/* CPU overhead requirement: <= 10% when HRT task count <= 8. */
+#define TT_CPU_OVERHEAD_MAX_PCT (10u)
+#define TT_CPU_OVERHEAD_TASK_LIMIT (8u)
+
+/* Emit one metrics report every N major frames. */
+#define TT_METRICS_REPORT_EVERY_FRAMES (1u)
+
+/* Avoid perturbing tiny scheduler self-tests; runtime schedule still reports. */
+#define TT_METRICS_MIN_TASKS_TO_PRINT (3u)
 
 #endif /* TT_CONFIG_H */
