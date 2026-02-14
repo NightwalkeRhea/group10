@@ -9,7 +9,7 @@
       "type": "HRT",
       "subframe_id": 0,
       "start_us": 0,
-      "end_us": 1000,
+      "end_us": 2000,
       "wcet_us": 800
     },
     {
@@ -17,8 +17,8 @@
       "entry": "vTask2_Debounce",
       "type": "HRT",
       "subframe_id": 0,
-      "start_us": 1000,
-      "end_us": 2200,
+      "start_us": 2000,
+      "end_us": 4000,
       "wcet_us": 1000
     },
     {
@@ -26,8 +26,8 @@
       "entry": "vTask4_CANRX",
       "type": "HRT",
       "subframe_id": 0,
-      "start_us": 2200,
-      "end_us": 4200,
+      "start_us": 4000,
+      "end_us": 7000,
       "wcet_us": 1500
     },
     {
@@ -35,8 +35,8 @@
       "entry": "vTask5_BodyLogic",
       "type": "HRT",
       "subframe_id": 0,
-      "start_us": 4200,
-      "end_us": 6500,
+      "start_us": 7000,
+      "end_us": 10000,
       "wcet_us": 1500
     },
 
@@ -46,7 +46,7 @@
       "type": "HRT",
       "subframe_id": 1,
       "start_us": 10000,
-      "end_us": 11000,
+      "end_us": 11500,
       "wcet_us": 800
     },
     {
@@ -54,8 +54,8 @@
       "entry": "vTask2_Debounce",
       "type": "HRT",
       "subframe_id": 1,
-      "start_us": 11000,
-      "end_us": 12200,
+      "start_us": 11500,
+      "end_us": 13000,
       "wcet_us": 1000
     },
     {
@@ -63,8 +63,8 @@
       "entry": "vTask3_LocalProcessing",
       "type": "HRT",
       "subframe_id": 1,
-      "start_us": 12200,
-      "end_us": 14000,
+      "start_us": 13000,
+      "end_us": 14500,
       "wcet_us": 1200
     },
     {
@@ -72,7 +72,7 @@
       "entry": "vTask4_CANRX",
       "type": "HRT",
       "subframe_id": 1,
-      "start_us": 14000,
+      "start_us": 14500,
       "end_us": 16000,
       "wcet_us": 1200
     },
@@ -82,7 +82,7 @@
       "type": "HRT",
       "subframe_id": 1,
       "start_us": 16000,
-      "end_us": 18500,
+      "end_us": 18000,
       "wcet_us": 1500
     },
     {
@@ -90,7 +90,7 @@
       "entry": "vTask6_Output",
       "type": "HRT",
       "subframe_id": 1,
-      "start_us": 18500,
+      "start_us": 18000,
       "end_us": 20000,
       "wcet_us": 1000
     },
@@ -101,7 +101,7 @@
       "type": "HRT",
       "subframe_id": 2,
       "start_us": 20000,
-      "end_us": 21000,
+      "end_us": 22000,
       "wcet_us": 800
     },
     {
@@ -109,8 +109,8 @@
       "entry": "vTask2_Debounce",
       "type": "HRT",
       "subframe_id": 2,
-      "start_us": 21000,
-      "end_us": 22200,
+      "start_us": 22000,
+      "end_us": 24000,
       "wcet_us": 1000
     },
     {
@@ -118,8 +118,8 @@
       "entry": "vTask4_CANRX",
       "type": "HRT",
       "subframe_id": 2,
-      "start_us": 22200,
-      "end_us": 24200,
+      "start_us": 24000,
+      "end_us": 27000,
       "wcet_us": 900
     },
     {
@@ -127,8 +127,8 @@
       "entry": "vTask5_BodyLogic",
       "type": "HRT",
       "subframe_id": 2,
-      "start_us": 24200,
-      "end_us": 26500,
+      "start_us": 27000,
+      "end_us": 30000,
       "wcet_us": 1500
     },
 
@@ -138,7 +138,7 @@
       "type": "HRT",
       "subframe_id": 3,
       "start_us": 30000,
-      "end_us": 31000,
+      "end_us": 31500,
       "wcet_us": 800
     },
     {
@@ -146,8 +146,8 @@
       "entry": "vTask2_Debounce",
       "type": "HRT",
       "subframe_id": 3,
-      "start_us": 31000,
-      "end_us": 32200,
+      "start_us": 31500,
+      "end_us": 33000,
       "wcet_us": 1000
     },
     {
@@ -155,8 +155,8 @@
       "entry": "vTask3_LocalProcessing",
       "type": "HRT",
       "subframe_id": 3,
-      "start_us": 32200,
-      "end_us": 34000,
+      "start_us": 33000,
+      "end_us": 34500,
       "wcet_us": 1200
     },
     {
@@ -164,7 +164,7 @@
       "entry": "vTask4_CANRX",
       "type": "HRT",
       "subframe_id": 3,
-      "start_us": 34000,
+      "start_us": 34500,
       "end_us": 36000,
       "wcet_us": 1500
     },
@@ -174,7 +174,7 @@
       "type": "HRT",
       "subframe_id": 3,
       "start_us": 36000,
-      "end_us": 38500,
+      "end_us": 38000,
       "wcet_us": 1500
     },
     {
@@ -182,7 +182,7 @@
       "entry": "vTask6_Output",
       "type": "HRT",
       "subframe_id": 3,
-      "start_us": 38500,
+      "start_us": 38000,
       "end_us": 40000,
       "wcet_us": 1000
     },
@@ -193,7 +193,7 @@
       "type": "HRT",
       "subframe_id": 4,
       "start_us": 40000,
-      "end_us": 41000,
+      "end_us": 42000,
       "wcet_us": 800
     },
     {
@@ -201,8 +201,8 @@
       "entry": "vTask2_Debounce",
       "type": "HRT",
       "subframe_id": 4,
-      "start_us": 41000,
-      "end_us": 42200,
+      "start_us": 42000,
+      "end_us": 44000,
       "wcet_us": 1000
     },
     {
@@ -210,8 +210,8 @@
       "entry": "vTask4_CANRX",
       "type": "HRT",
       "subframe_id": 4,
-      "start_us": 42200,
-      "end_us": 44200,
+      "start_us": 44000,
+      "end_us": 47000,
       "wcet_us": 1000
     },
     {
@@ -219,8 +219,8 @@
       "entry": "vTask5_BodyLogic",
       "type": "HRT",
       "subframe_id": 4,
-      "start_us": 44200,
-      "end_us": 46500,
+      "start_us": 47000,
+      "end_us": 50000,
       "wcet_us": 1500
     },
 

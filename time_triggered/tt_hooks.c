@@ -27,10 +27,12 @@ static const char *prvTraceEventName(TT_TraceEventType event)
 {
     switch (event)
     {
+        case TT_TRACE_TASK_RELEASED:
+            return "RELEASED";
         case TT_TRACE_TASK_START:
             return "START";
-        case TT_TRACE_TASK_END:
-            return "END";
+        case TT_TRACE_TASK_COMPLETED:
+            return "COMPLETED";
         case TT_TRACE_DEADLINE_MISS:
             return "DEADLINE_MISS";
         case TT_TRACE_FORCED_TERMINATION:

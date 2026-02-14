@@ -56,7 +56,7 @@ void vTask1_InputScan(void *arg)
         raw_inputs[i] = gpio_state[i];
     }
 
-    busy_wait(8000u); /* ~0.8 ms WCET */
+    busy_wait(160000u); /* stretched runtime for multi-tick trace visibility */
 
     if (vTT_KillRequested(id))
     {
@@ -79,7 +79,7 @@ void vTask2_Debounce(void *arg)
         filtered_inputs[i] = (raw_inputs[i] != 0u);
     }
 
-    busy_wait(10000u); /* ~1.0 ms */
+    busy_wait(200000u); /* stretched runtime for multi-tick trace visibility */
 
     if (vTT_KillRequested(id))
     {
@@ -102,7 +102,7 @@ void vTask3_LocalProcessing(void *arg)
         local_requests[i] = filtered_inputs[i];
     }
 
-    busy_wait(12000u); /* ~1.2 ms */
+    busy_wait(240000u); /* stretched runtime for multi-tick trace visibility */
 
     if (vTT_KillRequested(id))
     {
@@ -125,7 +125,7 @@ void vTask4_CANRX(void *arg)
         can_state[i] = can_rx_buffer[i];
     }
 
-    busy_wait(10000u); /* 0.8–1.5 ms */
+    busy_wait(200000u); /* stretched runtime for multi-tick trace visibility */
 
     if (vTT_KillRequested(id))
     {
@@ -148,7 +148,7 @@ void vTask5_BodyLogic(void *arg)
         output_commands[i] = local_requests[i] | can_state[i];
     }
 
-    busy_wait(15000u); /* ~1.5 ms */
+    busy_wait(300000u); /* stretched runtime for multi-tick trace visibility */
 
     if (vTT_KillRequested(id))
     {
@@ -171,7 +171,7 @@ void vTask6_Output(void *arg)
         can_tx_buffer[i] = output_commands[i];
     }
 
-    busy_wait(10000u); /* ~1.0 ms */
+    busy_wait(200000u); /* stretched runtime for multi-tick trace visibility */
 
     if (vTT_KillRequested(id))
     {
@@ -195,7 +195,7 @@ void vTask7_Diagnostics(void *arg)
 
     diag_events[0]++;
 
-    busy_wait(8000u); /* ~0.8 ms */
+    busy_wait(160000u); /* stretched runtime for multi-tick trace visibility */
 
     if (vTT_KillRequested(id))
     {
@@ -214,7 +214,7 @@ void vTask8_Logging(void *arg)
     uint16_t id = vTT_GetMyId();
 
     /* Simulated logging */
-    busy_wait(10000u); /* ~1.0 ms */
+    busy_wait(200000u); /* stretched runtime for multi-tick trace visibility */
 
     if (vTT_KillRequested(id))
     {

@@ -27,7 +27,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .type = TT_HRT,
         .subframe_id = 0u,
         .start_us = 0u,
-        .end_us = 1000u
+        .end_us = 2000u
     },
     {
         .task_name = "T2_MF1_Debounce",
@@ -35,8 +35,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 0u,
-        .start_us = 1000u,
-        .end_us = 2200u
+        .start_us = 2000u,
+        .end_us = 4000u
     },
     {
         .task_name = "T4_MF1_CanRx",
@@ -44,8 +44,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 0u,
-        .start_us = 2200u,
-        .end_us = 4200u
+        .start_us = 4000u,
+        .end_us = 7000u
     },
     {
         .task_name = "T5_MF1_BodyLogic",
@@ -53,8 +53,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 0u,
-        .start_us = 4200u,
-        .end_us = 6500u
+        .start_us = 7000u,
+        .end_us = 10000u
     },
     {
         .task_name = "T1_MF2_InputScan",
@@ -63,7 +63,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .type = TT_HRT,
         .subframe_id = 1u,
         .start_us = 10000u,
-        .end_us = 11000u
+        .end_us = 11500u
     },
     {
         .task_name = "T2_MF2_Debounce",
@@ -71,8 +71,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 1u,
-        .start_us = 11000u,
-        .end_us = 12200u
+        .start_us = 11500u,
+        .end_us = 13000u
     },
     {
         .task_name = "T3_MF2_LocalProc",
@@ -80,8 +80,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 1u,
-        .start_us = 12200u,
-        .end_us = 14000u
+        .start_us = 13000u,
+        .end_us = 14500u
     },
     {
         .task_name = "T4_MF2_CanRx",
@@ -89,7 +89,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 1u,
-        .start_us = 14000u,
+        .start_us = 14500u,
         .end_us = 16000u
     },
     {
@@ -99,7 +99,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .type = TT_HRT,
         .subframe_id = 1u,
         .start_us = 16000u,
-        .end_us = 18500u
+        .end_us = 18000u
     },
     {
         .task_name = "T6_MF2_Output",
@@ -107,7 +107,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 1u,
-        .start_us = 18500u,
+        .start_us = 18000u,
         .end_us = 20000u
     },
     {
@@ -117,7 +117,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .type = TT_HRT,
         .subframe_id = 2u,
         .start_us = 20000u,
-        .end_us = 21000u
+        .end_us = 22000u
     },
     {
         .task_name = "T2_MF3_Debounce",
@@ -125,8 +125,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 2u,
-        .start_us = 21000u,
-        .end_us = 22200u
+        .start_us = 22000u,
+        .end_us = 24000u
     },
     {
         .task_name = "T4_MF3_CanRx",
@@ -134,8 +134,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 2u,
-        .start_us = 22200u,
-        .end_us = 24200u
+        .start_us = 24000u,
+        .end_us = 27000u
     },
     {
         .task_name = "T5_MF3_BodyLogic",
@@ -143,8 +143,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 2u,
-        .start_us = 24200u,
-        .end_us = 26500u
+        .start_us = 27000u,
+        .end_us = 30000u
     },
     {
         .task_name = "T1_MF4_InputScan",
@@ -153,7 +153,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .type = TT_HRT,
         .subframe_id = 3u,
         .start_us = 30000u,
-        .end_us = 31000u
+        .end_us = 31500u
     },
     {
         .task_name = "T2_MF4_Debounce",
@@ -161,8 +161,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 3u,
-        .start_us = 31000u,
-        .end_us = 32200u
+        .start_us = 31500u,
+        .end_us = 33000u
     },
     {
         .task_name = "T3_MF4_LocalProc",
@@ -170,8 +170,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 3u,
-        .start_us = 32200u,
-        .end_us = 34000u
+        .start_us = 33000u,
+        .end_us = 34500u
     },
     {
         .task_name = "T4_MF4_CanRx",
@@ -179,7 +179,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 3u,
-        .start_us = 34000u,
+        .start_us = 34500u,
         .end_us = 36000u
     },
     {
@@ -189,7 +189,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .type = TT_HRT,
         .subframe_id = 3u,
         .start_us = 36000u,
-        .end_us = 38500u
+        .end_us = 38000u
     },
     {
         .task_name = "T6_MF4_Output",
@@ -197,7 +197,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 3u,
-        .start_us = 38500u,
+        .start_us = 38000u,
         .end_us = 40000u
     },
     {
@@ -207,7 +207,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .type = TT_HRT,
         .subframe_id = 4u,
         .start_us = 40000u,
-        .end_us = 41000u
+        .end_us = 42000u
     },
     {
         .task_name = "T2_MF5_Debounce",
@@ -215,8 +215,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 4u,
-        .start_us = 41000u,
-        .end_us = 42200u
+        .start_us = 42000u,
+        .end_us = 44000u
     },
     {
         .task_name = "T4_MF5_CanRx",
@@ -224,8 +224,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 4u,
-        .start_us = 42200u,
-        .end_us = 44200u
+        .start_us = 44000u,
+        .end_us = 47000u
     },
     {
         .task_name = "T5_MF5_BodyLogic",
@@ -233,8 +233,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .arg = NULL,
         .type = TT_HRT,
         .subframe_id = 4u,
-        .start_us = 44200u,
-        .end_us = 46500u
+        .start_us = 47000u,
+        .end_us = 50000u
     },
     {
         .task_name = "T7_Diagnostics",

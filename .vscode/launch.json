@@ -50,6 +50,20 @@
                     "ignoreFailures": true
                 }
             ]
+        },
+        {
+            "name": "QEMU Cortex-M3 (Cortex-Debug extension, TCP :1234)",
+            "type": "cortex-debug",
+            "request": "launch",
+            "cwd": "${workspaceFolder}/App",
+            "executable": "${workspaceFolder}/App/output/RTOSDemo.out",
+            "servertype": "external",
+            "gdbTarget": "localhost:1234",
+            "gdbPath": "/usr/bin/gdb-multiarch",
+            "device": "Cortex-M3",
+            "runToEntryPoint": "main",
+            "preLaunchTask": "qemu-gdb-server",
+            "postDebugTask": "qemu-gdb-stop"
         }
     ]
 }

@@ -40,6 +40,10 @@ static volatile uint32_t ulSawForcedTerminationDeadline = 0U;
 static volatile uint32_t ulSawForcedTerminationPreempt = 0U;
 static volatile TickType_t xStartTickTask0 = 0U;
 static volatile TickType_t xStartTickTask1 = 0U;
+static volatile TickType_t xReleaseTickTask0 = 0U;
+static volatile TickType_t xReleaseTickTask1 = 0U;
+static volatile int32_t lTraceActiveTask = -1;
+static volatile uint32_t ulTraceOverlapViolations = 0U;
 
 static void prvResetTraceProbes( void )
 {
@@ -52,6 +56,10 @@ static void prvResetTraceProbes( void )
     ulSawForcedTerminationPreempt = 0U;
     xStartTickTask0 = 0U;
     xStartTickTask1 = 0U;
+    xReleaseTickTask0 = 0U;
+    xReleaseTickTask1 = 0U;
+    lTraceActiveTask = -1;
+    ulTraceOverlapViolations = 0U;
 }
 
 static void prvTraceSink( const TT_TraceEvent * pxEvent,
@@ -64,7 +72,40 @@ static void prvTraceSink( const TT_TraceEvent * pxEvent,
         return;
     }
 
-    if( ( pxEvent->task_id == 0U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_START ) )
+    if( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_START )
+    {
+        if( ( lTraceActiveTask >= 0 ) &&
+            ( lTraceActiveTask != ( int32_t ) pxEvent->task_id ) )
+        {
+            ulTraceOverlapViolations++;
+        }
+
+        lTraceActiveTask = ( int32_t ) pxEvent->task_id;
+    }
+    else if( ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_COMPLETED ) ||
+             ( pxEvent->event == ( uint8_t ) TT_TRACE_FORCED_TERMINATION ) )
+    {
+        if( lTraceActiveTask == ( int32_t ) pxEvent->task_id )
+        {
+            lTraceActiveTask = -1;
+        }
+    }
+
+    if( ( pxEvent->task_id == 0U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_RELEASED ) )
+    {
+        if( xReleaseTickTask0 == 0U )
+        {
+            xReleaseTickTask0 = pxEvent->tick;
+        }
+    }
+    else if( ( pxEvent->task_id == 1U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_RELEASED ) )
+    {
+        if( xReleaseTickTask1 == 0U )
+        {
+            xReleaseTickTask1 = pxEvent->tick;
+        }
+    }
+    else if( ( pxEvent->task_id == 0U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_START ) )
     {
         ulSawStartTask0 = 1U;
 
@@ -73,7 +114,7 @@ static void prvTraceSink( const TT_TraceEvent * pxEvent,
             xStartTickTask0 = pxEvent->tick;
         }
     }
-    else if( ( pxEvent->task_id == 0U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_END ) )
+    else if( ( pxEvent->task_id == 0U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_COMPLETED ) )
     {
         ulSawEndTask0 = 1U;
     }
@@ -86,7 +127,7 @@ static void prvTraceSink( const TT_TraceEvent * pxEvent,
             xStartTickTask1 = pxEvent->tick;
         }
     }
-    else if( ( pxEvent->task_id == 1U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_END ) )
+    else if( ( pxEvent->task_id == 1U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_COMPLETED ) )
     {
         ulSawEndTask1 = 1U;
     }
@@ -648,6 +689,67 @@ static int prvTestSrtPreemptionByHrt( void )
     return 0;
 }
 
+static int prvTestNoOverlapDuringSrtKillPreempt( void )
+{
+    TT_ErrorCode xErr = TT_ERR_NONE;
+    const TT_TaskCfg xCfg[] =
+    {
+        {
+            .task_name = "SRT_SPIN2",
+            .entry = prvSrtSpinTask,
+            .arg = NULL,
+            .type = TT_SRT,
+            .subframe_id = 0U,
+            .start_us = 0U,
+            .end_us = 0U
+        },
+        {
+            .task_name = "HRT_PREEMPT2",
+            .entry = prvHrtPreemptTask,
+            .arg = NULL,
+            .type = TT_HRT,
+            .subframe_id = 0U,
+            .start_us = 2000U,
+            .end_us = 8000U
+        }
+    };
+
+    ulSrtStarts = 0U;
+    ulHrtPreemptRuns = 0U;
+    TT_ErrorClear();
+    TT_TraceClear();
+    prvResetTraceProbes();
+    TT_TraceSetSink( prvTraceSink, NULL );
+    if( xTT_ConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
+    {
+        return 1;
+    }
+
+    vTT_Start();
+
+    if( prvWaitUntil( &ulSrtStarts, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitUntil( &ulHrtPreemptRuns, 1U, pdMS_TO_TICKS( 400U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitUntil( &ulSawForcedTerminationPreempt, 1U, pdMS_TO_TICKS( 400U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( ulTraceOverlapViolations != 0U )
+    {
+        return 1;
+    }
+
+    return 0;
+}
+
 static int prvTestFrameRolloverRepeatability( void )
 {
     TT_ErrorCode xErr = TT_ERR_NONE;
@@ -734,7 +836,7 @@ static int prvTestJitterConsistency( void )
         return 1;
     }
 
-    if( ( xStartTickTask0 == 0U ) || ( xStartTickTask1 == 0U ) )
+    if( ( xReleaseTickTask0 == 0U ) || ( xReleaseTickTask1 == 0U ) )
     {
         return 1;
     }
@@ -743,13 +845,13 @@ static int prvTestJitterConsistency( void )
         ( TickType_t ) ( ( ( 4500UL * configTICK_RATE_HZ ) / 1000000UL ) -
                          ( ( 1500UL * configTICK_RATE_HZ ) / 1000000UL ) );
 
-    if( xStartTickTask1 < xStartTickTask0 )
+    if( xReleaseTickTask1 < xReleaseTickTask0 )
     {
         return 1;
     }
 
     {
-        TickType_t xObservedDelta = xStartTickTask1 - xStartTickTask0;
+        TickType_t xObservedDelta = xReleaseTickTask1 - xReleaseTickTask0;
 
         /* Release quantization jitter tolerance: <= 1 tick. */
         if( xObservedDelta + 1U < xExpectedDelta )
@@ -868,6 +970,9 @@ int iTTSchedulerRunTests( void )
     if( iRc != 0 ) { return iRc; }
 
     iRc = prvRunOne( "TTSchedSrtPreempt", prvTestSrtPreemptionByHrt );
+    if( iRc != 0 ) { return iRc; }
+
+    iRc = prvRunOne( "TTSchedNoOverlap", prvTestNoOverlapDuringSrtKillPreempt );
     if( iRc != 0 ) { return iRc; }
 
     iRc = prvRunOne( "TTSchedFrameRepeat", prvTestFrameRolloverRepeatability );

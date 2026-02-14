@@ -536,6 +536,7 @@ static void tt_worker_task(void *arg)
             continue;
         }
 
+        TT_TraceLog(TT_TRACE_TASK_START, idx, 0u);
         tt.cfg[idx].entry(tt.cfg[idx].arg);
 
         /* Safety: if a task function returns without explicitly parking, do it here. */
@@ -567,7 +568,7 @@ static BaseType_t tt_release_task_from_isr(uint16_t idx, uint8_t sf, BaseType_t 
     tt_kill_clear(idx);
     tt_metrics_record_release_from_isr(idx, now, sf, release_cycle);
 
-    TT_TraceLogFromISR(TT_TRACE_TASK_START, idx, 0u);
+    TT_TraceLogFromISR(TT_TRACE_TASK_RELEASED, idx, 0u);
     if (tt.idle != 0u)
     {
         TT_TraceLogFromISR(TT_TRACE_IDLE_END, 0u, 0u);
@@ -585,7 +586,7 @@ uint16_t vTT_GetMyId(void) { return tt_id_from_handle(xTaskGetCurrentTaskHandle(
 
 uint8_t vTT_KillRequested(uint16_t id) { return tt_kill_is_set(id); }
 
-/* Job completed: clear kill flag, mark DONE, emit end event. */
+/* Job completed: clear kill flag, mark DONE, emit completion event. */
 void vTT_MarkDone(uint16_t id)
 {
     uint32_t end_cycle;
@@ -604,7 +605,7 @@ void vTT_MarkDone(uint16_t id)
     tt.rt[id].state = RT_DONE;
     taskEXIT_CRITICAL();
 
-    TT_TraceLog(TT_TRACE_TASK_END, id, 0u);
+    TT_TraceLog(TT_TRACE_TASK_COMPLETED, id, 0u);
 }
 
 /* In persistent static mode this marks a job completion and returns to the
