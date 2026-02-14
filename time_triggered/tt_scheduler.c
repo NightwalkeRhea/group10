@@ -381,6 +381,7 @@ static void tt_metrics_finalize_frame_from_isr(TickType_t frame_end_tick, uint32
         memcpy(&tt_frame_report, &tt_frame_active, sizeof(tt_frame_report));
         memcpy(tt_metrics_report, tt_metrics_active, sizeof(tt_metrics_report));
         tt_metrics_report_pending = 1u;
+        TT_TraceLogFromISR(TT_TRACE_METRICS_MARKER, 0u, 0u);
     }
 
     memset(tt_metrics_active, 0, sizeof(tt_metrics_active));

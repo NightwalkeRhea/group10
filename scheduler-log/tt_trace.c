@@ -131,9 +131,17 @@ void vTT_TraceDrainTask(void *arg)
         TT_TraceEvent ev;
         uint8_t had_event = TT_TraceGet(&ev);
 
-        if ((had_event != 0u) && (tt_sink != NULL))
+        if (had_event != 0u)
         {
-            tt_sink(&ev, tt_sink_ctx);
+            if ((TT_TraceEventType)ev.event == TT_TRACE_METRICS_MARKER)
+            {
+                /* Keep metrics aligned with the trace timeline. */
+                vTT_MetricsDrain();
+            }
+            else if (tt_sink != NULL)
+            {
+                tt_sink(&ev, tt_sink_ctx);
+            }
         }
         else
         {

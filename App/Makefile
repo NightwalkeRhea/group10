@@ -32,6 +32,7 @@ TEST_TIMEOUT ?= 20
 TEST_LOG := $(OUTPUT_DIR)/qemu_test.log
 TEST_ERR := $(OUTPUT_DIR)/qemu_test.err
 METRICS_LOG := $(OUTPUT_DIR)/tt_metrics.log
+REQ_LOG_DIR := $(OUTPUT_DIR)/requirements
 QEMU_TEST_ARGS := -machine mps2-an385 -cpu cortex-m3 -kernel $(IMAGE) -monitor none -nographic -serial file:$(abspath $(TEST_LOG))
 
 ifeq ($(PICOLIBC),1)
@@ -198,6 +199,7 @@ test-qemu: $(IMAGE)
 		if [ -s $(METRICS_LOG) ]; then \
 			echo "Metrics log written: $(METRICS_LOG)"; \
 		fi; \
+		bash ./tools/split_requirement_logs.sh "$(abspath $(OUTPUT_DIR))"; \
 	fi; \
 	if [ $$status -ne 0 ] && [ $$status -ne 124 ]; then \
 		echo "QEMU exited with error $$status"; \
@@ -228,6 +230,9 @@ test-qemu: $(IMAGE)
 	echo "QEMU tests: FAIL (see $(TEST_LOG))"; \
 	exit 1
 
+req-logs:
+	@bash ./tools/split_requirement_logs.sh "$(abspath $(OUTPUT_DIR))"
+
 $(OUTPUT_DIR):
 	mkdir -p $(OUTPUT_DIR)
 
@@ -256,4 +261,4 @@ print-%:
 -include $(DEPS)
 
 
-.PHONY: all build run run-gdb gdb_server_bg gdb_server_stop gdb_attach gdb_start test-qemu clean print-% test-host
+.PHONY: all build run run-gdb gdb_server_bg gdb_server_stop gdb_attach gdb_start test-qemu req-logs clean print-% test-host

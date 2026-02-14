@@ -34,7 +34,9 @@ typedef enum
     TT_TRACE_DEADLINE_MISS,
     TT_TRACE_FORCED_TERMINATION,
     TT_TRACE_IDLE_START,
-    TT_TRACE_IDLE_END
+    TT_TRACE_IDLE_END,
+    /* Internal ordering marker used to drain frame metrics at frame boundary. */
+    TT_TRACE_METRICS_MARKER
 } TT_TraceEventType;
 
 typedef enum
