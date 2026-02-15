@@ -23,8 +23,35 @@
 #include <string.h>
 
 /* =========================
+ * Scheduler overview (read this first)
+ * =========================
+ * This is a time-triggered (TT) scheduler built on top of FreeRTOS.
+ *
+ * Key concepts:
+ * - A "major frame" lasts TT_MAJOR_US microseconds and repeats forever.
+ * - Each major frame is split into TT_SUBFRAME_COUNT subframes.
+ * - HRT tasks (hard real-time) have fixed start/end windows within a subframe.
+ * - SRT tasks (soft real-time) run round-robin only when no HRT is running.
+ *
+ * How it runs:
+ * - Each TT task has a persistent worker task that sleeps on a notification.
+ * - The tick hook (vTTTickHook) decides what to release each tick.
+ * - Releasing a task = notify its worker, which runs the user function.
+ * - Tasks must call vTTMarkDone() when finished; otherwise they are forced off
+ *   at their deadline (HRT) or at the major-frame boundary.
+ *
+ * Safety/metrics:
+ * - If a task overruns its window, it is marked KILLED and cleaned up.
+ * - Runtime and jitter metrics are tracked per frame for reporting.
+ */
+
+/* =========================
  *  Trace hooks (keep your module if you have it)
  * ========================= */
+/* Default trace logging hook (task context).
+ * Purpose: record scheduler events outside ISRs.
+ * Inputs: event type + task id + extra info.
+ * Side effects: none in weak default; override to forward to your transport. */
 __attribute__((weak)) void vTTTraceLog(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
@@ -32,6 +59,10 @@ __attribute__((weak)) void vTTTraceLog(TT_TraceEventType ev, uint16_t task_id, u
     (void)info;
 }
 
+/* Default ISR-safe trace logging hook (interrupt context).
+ * Purpose: record scheduler events that happen inside ISRs.
+ * Inputs: event type + task id + extra info.
+ * Side effects: none in weak default; override with an ISR-safe logger. */
 __attribute__((weak)) void vTTTraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
@@ -41,17 +72,26 @@ __attribute__((weak)) void vTTTraceLogFromISR(TT_TraceEventType ev, uint16_t tas
 
 /* Optional sink registration/drain hooks are weak so scheduler can build
  * even when the trace module is not linked yet. */
+/* Register a trace sink callback and context for trace emission.
+ * Purpose: allow scheduler to emit trace records without knowing transport.
+ * Inputs: sink function pointer + opaque context.
+ * Side effects: none in weak default; override to store the sink. */
 __attribute__((weak)) void vTTTraceSetSink(TT_TraceSinkFn sink_fn, void *context)
 {
     (void)sink_fn;
     (void)context;
 }
 
-__attribute__((weak)) uint8_t ucTTTraceHasSink(void)
-{
-    return 0u;
-}
+/* Indicate whether a trace sink is registered.
+ * Purpose: let scheduler decide if it must install a default sink.
+ * Returns: non-zero if a sink exists.
+ * Side effects: none in weak default (returns 0). */
+__attribute__((weak)) uint8_t ucTTTraceHasSink(void) { return 0u; }
 
+/* Default trace drain task.
+ * Purpose: placeholder task that keeps the scheduler linkable without trace.
+ * Inputs: unused task parameters.
+ * Behavior: delays forever; override to drain a trace ring buffer. */
 __attribute__((weak)) void vTTTraceDrainTask(void *pvParameters)
 {
     (void)pvParameters;
@@ -63,25 +103,31 @@ __attribute__((weak)) void vTTTraceDrainTask(void *pvParameters)
 }
 
 /* Users can override this hook to print/forward trace records. */
-__attribute__((weak)) void vTTTraceEmit(const TT_TraceEvent *event)
-{
-    (void)event;
-}
+/* Emit a single trace record to the configured transport.
+ * Purpose: final hop for trace records (UART/SEGGER/file, etc.).
+ * Inputs: pointer to trace event.
+ * Side effects: none in weak default (drops event). */
+__attribute__((weak)) void vTTTraceEmit(const TT_TraceEvent *event) { (void)event; }
 
-__attribute__((weak)) void vTTTraceResetBase(TickType_t xBaseTick)
-{
-    (void)xBaseTick;
-}
+/* Reset trace time base so timestamps start at a known reference.
+ * Purpose: align trace timestamps to a chosen tick.
+ * Inputs: base tick to subtract from future timestamps.
+ * Side effects: none in weak default (no-op). */
+__attribute__((weak)) void vTTTraceResetBase(TickType_t xBaseTick) { (void)xBaseTick; }
 
 /* =========================
  *  Internal types
  * ========================= */
 typedef enum
 {
+    /* Task has no pending release in current major frame. */
     RT_INACTIVE = 0,
+    /* Task was released and is expected to be running. */
     RT_RUNNING,
+    /* Task finished and called vTTMarkDone(). */
     RT_DONE,
-    //TODO: add a ready state? 
+    // TODO: add a ready state?
+    /* Task exceeded its window or was preempted and forced to stop. */
     RT_KILLED
 } TT_RunState;
 
@@ -91,11 +137,15 @@ typedef struct
     TT_RunState state;
     TT_TaskType xTaskType;
 
+    /* Cached, tick-based scheduling window computed from cfg. */
     TickType_t start_tick; /* cached from cfg.ulStartUs */
     TickType_t end_tick;   /* cached from cfg.ulEndUs   */
 
+    /* Cycle counter snapshot when a job is released (for runtime stats). */
     uint32_t run_start_cycle;
+    /* Guard to avoid double-counting runtime cycles. */
     uint8_t run_timing_active;
+    /* For metrics: last minor frame when this task was released. */
     uint8_t last_release_minor_frame;
 } TT_TaskRt;
 
@@ -107,11 +157,13 @@ typedef struct
 
 typedef struct
 {
+    /* HRT tasks released in each subframe, sorted by start time. */
     TT_SubframeHrtList hrt[TT_SUBFRAME_COUNT];
 } TT_TimelineTable;
 
 typedef struct
 {
+    /* Next position to release inside each subframe list. */
     uint8_t next_hrt_pos[TT_SUBFRAME_COUNT];
 } TT_FrameCursor;
 
@@ -124,7 +176,9 @@ typedef struct
 
 typedef struct
 {
+    /* Immutable configuration copied from user input. */
     const TT_TaskCfg *cfg;
+    /* Runtime mirror of task state. */
     TT_TaskRt *rt;
     uint16_t task_count;
 
@@ -132,8 +186,10 @@ typedef struct
     TT_FrameCursor cursor;
     TT_SrtRing srt;
 
+    /* Tick when the current major frame started. */
     TickType_t major_start_tick;
 
+    /* Index of currently running task, or -1 if idle. */
     int16_t running_task_idx; /* -1 if none */
     uint8_t idle;
     uint8_t configured;
@@ -141,6 +197,7 @@ typedef struct
 
 typedef struct
 {
+    /* Accumulated cycles for the task in the current frame. */
     uint32_t runtime_cycles;
     uint16_t release_count;
     uint8_t jitter_samples;
@@ -151,6 +208,7 @@ typedef struct
 
 typedef struct
 {
+    /* Per-major-frame scheduler metrics. */
     uint32_t frame_index;
     TickType_t start_tick;
     TickType_t end_tick;
@@ -173,8 +231,6 @@ static uint16_t tt_task_ids[TT_MAX_TASKS];
 /* Pending terminations bitset (set in ISR, executed by cleanup task) */
 static volatile uint32_t tt_kill_mask[(TT_MAX_TASKS + 31u) / 32u];
 
-
-
 /* Trace drain task objects (static for deterministic allocation). */
 static StaticTask_t tt_trace_drain_tcb;
 static StackType_t tt_trace_drain_stack[TT_TRACE_DRAIN_TASK_STACK_WORDS];
@@ -194,23 +250,41 @@ static volatile uint8_t tt_metrics_print_enabled = 1u;
 /* =========================
  * Helpers
  * ========================= */
+/* Convert microseconds to RTOS ticks.
+ * Inputs: time in microseconds.
+ * Returns: number of OS ticks (truncated).
+ * Notes: integer math for deterministic embedded behavior. */
 static TickType_t tt_us_to_ticks(uint32_t us)
 {
+    /* Convert microseconds to FreeRTOS ticks with integer math. */
     uint64_t num = (uint64_t)us * (uint64_t)configTICK_RATE_HZ;
     return (TickType_t)(num / 1000000ull);
 }
 
+/* Get major frame duration in ticks.
+ * Returns: tt_us_to_ticks(TT_MAJOR_US). */
 static TickType_t tt_major_ticks(void) { return tt_us_to_ticks(TT_MAJOR_US); }
+
+/* Get subframe duration in ticks.
+ * Returns: tt_us_to_ticks(TT_SUBFRAME_US). */
 static TickType_t tt_subframe_ticks(void) { return tt_us_to_ticks(TT_SUBFRAME_US); }
 
+/* Convert microseconds to CPU cycles.
+ * Inputs: time in microseconds.
+ * Returns: cycles at configCPU_CLOCK_HZ. */
 static uint32_t tt_us_to_cycles(uint32_t us)
 {
+    /* Convert microseconds to CPU cycles using configured clock. */
     uint64_t num = (uint64_t)us * (uint64_t)configCPU_CLOCK_HZ;
     return (uint32_t)(num / 1000000ull);
 }
 
+/* Convert CPU cycles to microseconds (for reporting).
+ * Inputs: cycle count.
+ * Returns: time in microseconds (truncated). */
 static uint32_t tt_cycles_to_us(uint32_t cycles)
 {
+    /* Convert cycles back to microseconds (used for reporting). */
     if (configCPU_CLOCK_HZ == 0u)
     {
         return 0u;
@@ -219,8 +293,12 @@ static uint32_t tt_cycles_to_us(uint32_t cycles)
     return (uint32_t)(((uint64_t)cycles * 1000000ull) / (uint64_t)configCPU_CLOCK_HZ);
 }
 
+/* Compute (part/whole) as percentage scaled by 100.
+ * Inputs: part and whole.
+ * Returns: percent * 100 (e.g., 12.34% -> 1234). */
 static uint32_t tt_percent_x100(uint32_t part, uint32_t whole)
 {
+    /* Return percentage scaled by 100 (e.g., 12.34% => 1234). */
     if (whole == 0u)
     {
         return 0u;
@@ -229,14 +307,19 @@ static uint32_t tt_percent_x100(uint32_t part, uint32_t whole)
     return (uint32_t)(((uint64_t)part * 10000ull) / (uint64_t)whole);
 }
 
+/* Read a cycle counter value in task context.
+ * Returns: current cycle count (DWT if enabled, otherwise SysTick-based).
+ * Notes: fallback is approximate but monotonic. */
 static uint32_t tt_cycle_now_task(void)
 {
+    /* Obtain a cycle-accurate timestamp in task context. */
     if (tt_cycles_enabled != 0u)
     {
         return DWT->CYCCNT;
     }
 
     {
+        /* Fallback: approximate cycles from SysTick + RTOS tick count. */
         TickType_t tick_a = xTaskGetTickCount();
         uint32_t load = SysTick->LOAD + 1u;
         uint32_t val = SysTick->VAL;
@@ -257,14 +340,19 @@ static uint32_t tt_cycle_now_task(void)
     }
 }
 
+/* Read a cycle counter value in ISR context.
+ * Inputs: current OS tick (from ISR).
+ * Returns: current cycle count (DWT if enabled, otherwise SysTick-based). */
 static uint32_t tt_cycle_from_tick_isr(TickType_t tick)
 {
+    /* Obtain a cycle-accurate timestamp in ISR context. */
     if (tt_cycles_enabled != 0u)
     {
         return DWT->CYCCNT;
     }
 
     {
+        /* Fallback: approximate cycles from SysTick load/value. */
         uint32_t load = SysTick->LOAD + 1u;
         uint32_t val = SysTick->VAL;
 
@@ -277,18 +365,27 @@ static uint32_t tt_cycle_from_tick_isr(TickType_t tick)
     }
 }
 
+/* Count number of HRT tasks (forward declaration).
+ * Returns: number of configured HRT tasks. */
 static uint16_t tt_count_hrt_tasks(void);
 
+/* Enable CPU cycle counter for runtime metrics.
+ * Purpose: activate DWT->CYCCNT if available.
+ * Side effects: sets tt_cycles_enabled based on success. */
 static void tt_enable_cycle_counter(void)
 {
+    /* Enable the Cortex-M DWT cycle counter (if available). */
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CYCCNT = 0u;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
     tt_cycles_enabled = ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0u) ? 1u : 0u;
 }
 
+/* Reset all runtime metrics state for tasks and frames.
+ * Purpose: clear per-task/per-frame accumulators and report flags. */
 static void tt_metrics_reset_all(void)
 {
+    /* Reset all per-task and per-frame metrics state. */
     memset(tt_metrics_active, 0, sizeof(tt_metrics_active));
     memset(tt_metrics_report, 0, sizeof(tt_metrics_report));
     memset(&tt_frame_active, 0, sizeof(tt_frame_active));
@@ -299,8 +396,12 @@ static void tt_metrics_reset_all(void)
     tt_metrics_summary_valid = 0u;
 }
 
+/* Stop timing for a task and accumulate cycles in the current frame.
+ * Inputs: task index and end cycle count.
+ * Behavior: no-op if task isn't timing. */
 static void tt_metrics_record_runtime_stop(uint16_t idx, uint32_t end_cycle)
 {
+    /* Stop runtime timing for the task and accumulate cycles. */
     if ((idx >= tt.task_count) || (tt.rt[idx].run_timing_active == 0u))
     {
         return;
@@ -310,11 +411,13 @@ static void tt_metrics_record_runtime_stop(uint16_t idx, uint32_t end_cycle)
     tt.rt[idx].run_timing_active = 0u;
 }
 
-static void tt_metrics_record_release_from_isr(uint16_t idx,
-                                               TickType_t now,
-                                               uint8_t sf,
+/* Record a task release and update jitter metrics (ISR).
+ * Inputs: task index, current tick, subframe id, release cycle.
+ * Side effects: updates per-task metrics and starts runtime timing. */
+static void tt_metrics_record_release_from_isr(uint16_t idx, TickType_t now, uint8_t sf,
                                                uint32_t release_cycle)
 {
+    /* Record release and jitter information when a task is dispatched. */
     TT_TaskMetricsFrame *m = &tt_metrics_active[idx];
 
     m->release_count++;
@@ -325,6 +428,7 @@ static void tt_metrics_record_release_from_isr(uint16_t idx,
 
     if (tt.rt[idx].xTaskType == TT_HRT)
     {
+        /* Compute absolute jitter based on expected HRT start tick. */
         TickType_t expected = tt.major_start_tick + tt.rt[idx].start_tick;
         TickType_t jitter = (now >= expected) ? (now - expected) : (expected - now);
 
@@ -345,8 +449,12 @@ static void tt_metrics_record_release_from_isr(uint16_t idx,
     }
 }
 
+/* Decide whether this frame should be reported.
+ * Inputs: current frame index.
+ * Returns: 1 if this frame should be exported, else 0. */
 static uint8_t tt_metrics_should_report_frame(uint32_t frame_index)
 {
+    /* Decide whether this frame should be exported/printed. */
     uint32_t period = (uint32_t)TT_METRICS_REPORT_EVERY_FRAMES;
 
     if (period == 0u)
@@ -357,8 +465,12 @@ static uint8_t tt_metrics_should_report_frame(uint32_t frame_index)
     return ((frame_index % period) == 0u) ? 1u : 0u;
 }
 
+/* Finalize current frame metrics and prepare next frame (ISR).
+ * Inputs: frame end tick and cycle.
+ * Side effects: snapshots metrics for reporting and resets accumulators. */
 static void tt_metrics_finalize_frame_from_isr(TickType_t frame_end_tick, uint32_t frame_end_cycle)
 {
+    /* Close the current frame, snapshot metrics, and prepare next frame. */
     uint16_t hrt_count;
 
     tt_frame_active.end_tick = frame_end_tick;
@@ -375,6 +487,7 @@ static void tt_metrics_finalize_frame_from_isr(TickType_t frame_end_tick, uint32
 
     if (tt_metrics_should_report_frame(tt_frame_active.frame_index) != 0u)
     {
+        /* If report slot is still pending, count this as dropped. */
         if (tt_metrics_report_pending != 0u)
         {
             tt_metrics_reports_dropped++;
@@ -395,8 +508,11 @@ static void tt_metrics_finalize_frame_from_isr(TickType_t frame_end_tick, uint32
     tt_frame_active.max_jitter_ticks = 0u;
 }
 
+/* Count number of HRT tasks in current configuration.
+ * Returns: number of HRT tasks used for constraints and metrics. */
 static uint16_t tt_count_hrt_tasks(void)
 {
+    /* Count HRT tasks for reporting and constraints. */
     uint16_t count = 0u;
 
     for (uint16_t i = 0u; i < tt.task_count; i++)
@@ -410,8 +526,12 @@ static uint16_t tt_count_hrt_tasks(void)
     return count;
 }
 
+/* Report a configuration error to the error hook and return pdFAIL.
+ * Inputs: error code + task id + optional out_error pointer.
+ * Side effects: calls vTTErrorHook. */
 static BaseType_t tt_fail_cfg(TT_ErrorCode code, uint16_t task_id, TT_ErrorCode *out_error)
 {
+    /* Centralized config error path: report and return pdFAIL. */
     if (out_error != NULL)
     {
         *out_error = code;
@@ -421,8 +541,12 @@ static BaseType_t tt_fail_cfg(TT_ErrorCode code, uint16_t task_id, TT_ErrorCode 
     return pdFAIL;
 }
 
+/* Sort HRT tasks within a subframe by start time (stable insertion sort).
+ * Inputs: subframe index.
+ * Side effects: reorders the per-subframe task list deterministically. */
 static void tt_sort_subframe_list(uint8_t sf)
 {
+    /* Stable insertion sort by start time inside each subframe list. */
     TT_SubframeHrtList *L = &tt.table.hrt[sf];
 
     for (uint8_t i = 1; i < L->count; i++)
@@ -444,16 +568,20 @@ static void tt_sort_subframe_list(uint8_t sf)
 }
 
 /* Bitmask ops */
+/* Set the pending-kill bit for a task.
+ * Purpose: mark task for termination/cleanup by its worker. */
 static inline void tt_kill_set(uint16_t idx) { tt_kill_mask[idx >> 5] |= (1u << (idx & 31u)); }
+/* Check whether a pending-kill bit is set for a task.
+ * Returns: 1 if kill requested, else 0. */
 static inline uint8_t tt_kill_is_set(uint16_t idx)
 {
     return (tt_kill_mask[idx >> 5] & (1u << (idx & 31u))) ? 1u : 0u;
 }
-/* clears the bit for idx in the tt_kill_mask array by indexing the 32-bit word at tt_kill_mask[idx >> 5] 
- * and ANDing it with the complement of 1u << (idx & 31u), effectively clearing the corresponding bit. */
+/* Clear the pending-kill bit for a task after cleanup. */
 static inline void tt_kill_clear(uint16_t idx) { tt_kill_mask[idx >> 5] &= ~(1u << (idx & 31u)); }
 
-/* Find runtime id */
+/* Map a FreeRTOS task handle to its TT task id.
+ * Returns: task id if found, otherwise 0 and reports an error. */
 static uint16_t tt_id_from_handle(TaskHandle_t h)
 {
     for (uint16_t i = 0; i < tt.task_count; i++)
@@ -465,7 +593,8 @@ static uint16_t tt_id_from_handle(TaskHandle_t h)
     return 0;
 }
 
-/* advance SRT */
+/* Advance the SRT round-robin cursor to the next SRT task.
+ * Side effects: updates tt.srt.srt_pos. */
 static inline void tt_srt_advance(void)
 {
     if (tt.srt.count == 0u)
@@ -476,46 +605,52 @@ static inline void tt_srt_advance(void)
     tt.srt.srt_pos = (uint8_t)((tt.srt.srt_pos + 1u) % tt.srt.count);
 }
 
-/* Scheduler-local sink: keep scheduler independent from print transport.
- * Override vTTTraceEmit() to choose UART/SEGGER/file output policy. */
+/* Scheduler-local sink.
+ * Purpose: keep scheduler independent from print transport.
+ * Behavior: forwards events to vTTTraceEmit(). */
 static void prvTTTraceSink(const TT_TraceEvent *event, void *context)
 {
     (void)context;
     vTTTraceEmit(event);
 }
 
+/* Worker wrapper task for each TT task (forward declaration).
+ * Purpose: wait on notifications and run the user task on release. */
 static void tt_worker_task(void *pvParameters);
-static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx,
-                                          uint8_t sf,
+/* Release a task from ISR context (forward declaration).
+ * Purpose: mark running, update metrics, notify worker. */
+static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx, uint8_t sf,
                                           BaseType_t *pxHigherPriorityTaskWoken);
-/* wrapper to create task statically using TT task xTaskType -> FreeRTOS priority mapping. */
-static TaskHandle_t xTTCreateTaskStatic(TaskFunction_t pxTaskCode,
-                                         const char *const pcName,
-                                         const uint32_t ulStackDepth,
-                                         void *const pvParameters,
-                                         TT_TaskType xTaskType,
-                                         StackType_t *const puxStackBuffer,
-                                         StaticTask_t *const pxTaskBuffer)
+/* Create a static FreeRTOS task with TT priority mapping.
+ * Inputs: task function, name, stack, params, TT task type, buffers.
+ * Returns: FreeRTOS task handle with HRT/SRT priority mapping. */
+static TaskHandle_t xTTCreateTaskStatic(TaskFunction_t pxTaskCode, const char *const pcName,
+                                        const uint32_t ulStackDepth, void *const pvParameters,
+                                        TT_TaskType xTaskType, StackType_t *const puxStackBuffer,
+                                        StaticTask_t *const pxTaskBuffer)
 {
     UBaseType_t uxPriority;
-    if (xTaskType == TT_HRT){
+    if (xTaskType == TT_HRT)
+    {
         uxPriority = TT_HRT_PRIORITY;
     }
-    else{
+    else
+    {
         uxPriority = TT_SRT_PRIORITY;
     }
 
-    return xTaskCreateStatic(pxTaskCode,
-                             pcName,
-                             ulStackDepth,
-                             pvParameters,
-                             uxPriority,
-                             puxStackBuffer,
-                             pxTaskBuffer);
+    return xTaskCreateStatic(pxTaskCode, pcName, ulStackDepth, pvParameters, uxPriority,
+                             puxStackBuffer, pxTaskBuffer);
 }
 
+/* Worker wrapper: waits for release notification and runs user task.
+ * Flow:
+ * - Block on notification (released from ISR).
+ * - If release was cancelled, clean state and wait again.
+ * - Run the user task, then enforce vTTMarkDone() on return. */
 static void tt_worker_task(void *pvParameters)
 {
+    /* Each TT task has a static worker task that blocks on notification. */
     const uint16_t idx = *(const uint16_t *)pvParameters;
 
     configASSERT(idx < TT_MAX_TASKS);
@@ -529,7 +664,7 @@ static void tt_worker_task(void *pvParameters)
             continue;
         }
 
-        /* Release got cancelled before execution. */
+        /* Release got cancelled before execution (killed in ISR). */
         if (tt_kill_is_set(idx) != 0u)
         {
             tt_kill_clear(idx);
@@ -537,6 +672,7 @@ static void tt_worker_task(void *pvParameters)
             continue;
         }
 
+        /* Call the user task function. */
         vTTTraceLog(TT_TRACE_TASK_START, idx, 0u);
         tt.cfg[idx].pxTaskCode(tt.cfg[idx].pvParameters);
 
@@ -548,8 +684,14 @@ static void tt_worker_task(void *pvParameters)
     }
 }
 
-static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx, uint8_t sf, BaseType_t *pxHigherPriorityTaskWoken)
+/* Release a task from ISR: mark it running, update metrics, and notify.
+ * Inputs: task index, subframe id, pointer to woken flag.
+ * Side effects: sets running_task_idx, updates metrics, emits trace.
+ * Returns: pdPASS if notification was queued successfully. */
+static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx, uint8_t sf,
+                                          BaseType_t *pxHigherPriorityTaskWoken)
 {
+    /* Release a task from ISR: mark running state, record metrics, notify. */
     TickType_t now = xTaskGetTickCountFromISR();
     uint32_t release_cycle = tt_cycle_from_tick_isr(now);
 
@@ -564,6 +706,7 @@ static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx, uint8_t sf, BaseType_t *
         return pdFAIL;
     }
 
+    /* Mark running and start timing window. */
     tt.running_task_idx = (int16_t)idx;
     tt.rt[idx].state = RT_RUNNING;
     tt_kill_clear(idx);
@@ -583,11 +726,18 @@ static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx, uint8_t sf, BaseType_t *
 /* =========================
  * Public API used by tasks
  * ========================= */
+/* Return TT task id for the currently running task (handle -> id). */
 uint16_t usTTGetMyId(void) { return tt_id_from_handle(xTaskGetCurrentTaskHandle()); }
 
+/* Check whether a task has been requested to terminate. */
 uint8_t ucTTKillRequested(uint16_t id) { return tt_kill_is_set(id); }
 
-/* Job completed: clear kill flag, mark DONE, emit completion event. */
+/* Mark a job completed.
+ * Inputs: task id (current TT task).
+ * Side effects:
+ * - Records runtime cycles for metrics.
+ * - Moves task state to DONE (or INACTIVE if it was killed).
+ * - Emits completion trace if not killed. */
 void vTTMarkDone(uint16_t id)
 {
     uint32_t end_cycle;
@@ -601,6 +751,7 @@ void vTTMarkDone(uint16_t id)
 
     end_cycle = tt_cycle_now_task();
 
+    /* Update timing and state atomically. */
     taskENTER_CRITICAL();
     tt_metrics_record_runtime_stop(id, end_cycle);
     if ((tt.rt[id].state == RT_KILLED) || (tt_kill_is_set(id) != 0u))
@@ -616,6 +767,7 @@ void vTTMarkDone(uint16_t id)
     }
     taskEXIT_CRITICAL();
 
+    /* Emit completion event only if it was not killed. */
     if (should_log_completed != 0u)
     {
         vTTTraceLog(TT_TRACE_TASK_COMPLETED, id, 0u);
@@ -626,12 +778,16 @@ void vTTMarkDone(uint16_t id)
  * worker wrapper, which will block until the next release notification. */
 void vTTMarkDoneAndPark(uint16_t id)
 {
+    /* Mark a job done; worker will park until next release. */
     vTTMarkDone(id);
 }
 
+/* Drain and print collected metrics (if enabled).
+ * Intended to run in a task context to avoid ISR printing. */
 void vTTMetricsDrain(void)
 {
 #if (TT_TRACE_MODE == TT_TRACE_MODE_PRINTF_DRAIN)
+    /* Print metrics for the most recent completed frame. */
     TT_FrameMetrics frame;
     TT_TaskMetricsFrame task_metrics[TT_MAX_TASKS];
     TT_TaskType task_types[TT_MAX_TASKS];
@@ -650,6 +806,7 @@ void vTTMetricsDrain(void)
         return;
     }
 
+    /* Snapshot shared metrics under a critical section. */
     taskENTER_CRITICAL();
     if (tt_metrics_report_pending != 0u)
     {
@@ -670,6 +827,7 @@ void vTTMetricsDrain(void)
         return;
     }
 
+    /* If too few tasks, skip printing to reduce noise. */
     if (task_count < (uint16_t)TT_METRICS_MIN_TASKS_TO_PRINT)
     {
         return;
@@ -680,15 +838,14 @@ void vTTMetricsDrain(void)
     frame_overhead_pct_whole = frame_overhead_x100 / 100u;
     frame_overhead_pct_frac = frame_overhead_x100 % 100u;
 
-    printf("[TT_FRAME_METRIC] frame=%u tick_start=%u tick_end=%u sched_us=%u total_us=%u cpu_overhead_pct=%u.%02u\n",
-           (unsigned)frame.frame_index,
-           (unsigned)frame.start_tick,
-           (unsigned)frame.end_tick,
+    printf("[TT_FRAME_METRIC] frame=%u tick_start=%u tick_end=%u sched_us=%u total_us=%u "
+           "cpu_overhead_pct=%u.%02u\n",
+           (unsigned)frame.frame_index, (unsigned)frame.start_tick, (unsigned)frame.end_tick,
            (unsigned)tt_cycles_to_us(frame.scheduler_cycles),
-            (unsigned)tt_cycles_to_us(frame.total_cycles),
-           (unsigned)frame_overhead_pct_whole,
+           (unsigned)tt_cycles_to_us(frame.total_cycles), (unsigned)frame_overhead_pct_whole,
            (unsigned)frame_overhead_pct_frac);
 
+    /* Print per-task runtime/jitter data. */
     for (uint16_t i = 0u; i < task_count; i++)
     {
         TT_TaskMetricsFrame *m = &task_metrics[i];
@@ -697,61 +854,51 @@ void vTTMetricsDrain(void)
 
         if (task_types[i] == TT_HRT)
         {
-            jitter_status = (m->jitter_samples == 0u) ? "NO_SAMPLE" :
-                            (m->jitter_max_ticks <= (TickType_t)TT_MAX_RELEASE_JITTER_TICKS) ? "PASS" :
-                            "FAIL";
+            jitter_status = (m->jitter_samples == 0u) ? "NO_SAMPLE"
+                            : (m->jitter_max_ticks <= (TickType_t)TT_MAX_RELEASE_JITTER_TICKS)
+                                ? "PASS"
+                                : "FAIL";
 
-            printf("[TT_TASK_METRIC] frame=%u minor=%u task=%u type=HRT runs=%u runtime_us=%u jitter_ticks=%u status=%s\n",
-                   (unsigned)frame.frame_index,
-                   (unsigned)m->last_minor_frame,
-                   (unsigned)i,
-                   (unsigned)m->release_count,
-                   (unsigned)runtime_us,
-                   (unsigned)m->jitter_max_ticks,
+            printf("[TT_TASK_METRIC] frame=%u minor=%u task=%u type=HRT runs=%u runtime_us=%u "
+                   "jitter_ticks=%u status=%s\n",
+                   (unsigned)frame.frame_index, (unsigned)m->last_minor_frame, (unsigned)i,
+                   (unsigned)m->release_count, (unsigned)runtime_us, (unsigned)m->jitter_max_ticks,
                    jitter_status);
         }
         else
         {
-            printf("[TT_TASK_METRIC] frame=%u minor=%u task=%u type=SRT runs=%u runtime_us=%u jitter_ticks=NA status=PASS\n",
-                   (unsigned)frame.frame_index,
-                   (unsigned)m->last_minor_frame,
-                   (unsigned)i,
-                   (unsigned)m->release_count,
-                   (unsigned)runtime_us);
+            printf("[TT_TASK_METRIC] frame=%u minor=%u task=%u type=SRT runs=%u runtime_us=%u "
+                   "jitter_ticks=NA status=PASS\n",
+                   (unsigned)frame.frame_index, (unsigned)m->last_minor_frame, (unsigned)i,
+                   (unsigned)m->release_count, (unsigned)runtime_us);
         }
     }
 
+    /* Print frame-level requirements checks. */
     printf("[TT_REQ] frame=%u release_jitter_le_%u_tick=%s max_jitter_ticks=%u\n",
-           (unsigned)frame.frame_index,
-           (unsigned)TT_MAX_RELEASE_JITTER_TICKS,
+           (unsigned)frame.frame_index, (unsigned)TT_MAX_RELEASE_JITTER_TICKS,
            (frame.max_jitter_ticks <= (TickType_t)TT_MAX_RELEASE_JITTER_TICKS) ? "PASS" : "FAIL",
            (unsigned)frame.max_jitter_ticks);
 
     if (task_count <= (uint16_t)TT_CPU_OVERHEAD_TASK_LIMIT)
     {
         printf("[TT_REQ] frame=%u cpu_overhead_le_%u_pct=%s value_pct=%u.%02u tasks=%u hrt=%u\n",
-               (unsigned)frame.frame_index,
-               (unsigned)TT_CPU_OVERHEAD_MAX_PCT,
-               ((frame_overhead_x100 / 100u) <= (uint32_t)TT_CPU_OVERHEAD_MAX_PCT) ? "PASS" : "FAIL",
-               (unsigned)frame_overhead_pct_whole,
-               (unsigned)frame_overhead_pct_frac,
-               (unsigned)task_count,
-               (unsigned)hrt_count);
+               (unsigned)frame.frame_index, (unsigned)TT_CPU_OVERHEAD_MAX_PCT,
+               ((frame_overhead_x100 / 100u) <= (uint32_t)TT_CPU_OVERHEAD_MAX_PCT) ? "PASS"
+                                                                                   : "FAIL",
+               (unsigned)frame_overhead_pct_whole, (unsigned)frame_overhead_pct_frac,
+               (unsigned)task_count, (unsigned)hrt_count);
     }
     else
     {
         printf("[TT_REQ] frame=%u cpu_overhead_le_%u_pct=NOT_APPLICABLE tasks=%u limit=%u hrt=%u\n",
-               (unsigned)frame.frame_index,
-               (unsigned)TT_CPU_OVERHEAD_MAX_PCT,
-               (unsigned)task_count,
-               (unsigned)TT_CPU_OVERHEAD_TASK_LIMIT,
-               (unsigned)hrt_count);
+               (unsigned)frame.frame_index, (unsigned)TT_CPU_OVERHEAD_MAX_PCT, (unsigned)task_count,
+               (unsigned)TT_CPU_OVERHEAD_TASK_LIMIT, (unsigned)hrt_count);
     }
 
     if (tt_metrics_reports_dropped != 0u)
     {
-        printf("[TT_REQ] frame=%u metrics_reports_dropped=%u\n",
-               (unsigned)frame.frame_index,
+        printf("[TT_REQ] frame=%u metrics_reports_dropped=%u\n", (unsigned)frame.frame_index,
                (unsigned)tt_metrics_reports_dropped);
     }
 #else
@@ -759,8 +906,11 @@ void vTTMetricsDrain(void)
 #endif
 }
 
+/* Copy the latest metrics summary if available.
+ * Returns pdPASS only when a valid summary exists. */
 BaseType_t xTTGetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary)
 {
+    /* Expose a minimal summary for a fast status check. */
     BaseType_t rc = pdFAIL;
 
     if (out_summary == NULL)
@@ -779,8 +929,11 @@ BaseType_t xTTGetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary)
     return rc;
 }
 
+/* Enable/disable printing of metrics in the drain task.
+ * Disabling also clears any pending report. */
 void vTTSetMetricsPrintEnabled(uint8_t ucEnable)
 {
+    /* Enable/disable printf drain at runtime. */
     taskENTER_CRITICAL();
     tt_metrics_print_enabled = (ucEnable != 0u) ? 1u : 0u;
     if (tt_metrics_print_enabled == 0u)
@@ -790,14 +943,15 @@ void vTTSetMetricsPrintEnabled(uint8_t ucEnable)
     taskEXIT_CRITICAL();
 }
 
+/* Return the configured task name for a TT task id.
+ * Returns "UNKNOWN" if not configured or out of range. */
 const char *pcTTGetTaskName(uint16_t id)
 {
+    /* Helper to return a task name or "UNKNOWN". */
     const char *name = "UNKNOWN";
 
     taskENTER_CRITICAL();
-    if ((tt.configured != 0u) &&
-        (tt.cfg != NULL) &&
-        (id < tt.task_count) &&
+    if ((tt.configured != 0u) && (tt.cfg != NULL) && (id < tt.task_count) &&
         (tt.cfg[id].pcTaskName != NULL))
     {
         name = tt.cfg[id].pcTaskName;
@@ -807,13 +961,19 @@ const char *pcTTGetTaskName(uint16_t id)
     return name;
 }
 
-
-
 /* =========================
  * Configure scheduler
  * ========================= */
-BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_ErrorCode *out_error)
+/* Build the scheduler runtime tables from the user configuration.
+ * What it does:
+ * - Validates each task (timing bounds, subframe id, max counts).
+ * - Builds per-subframe HRT lists and the SRT round-robin ring.
+ * - Converts microsecond windows to ticks and checks for overlaps.
+ * Why it matters: guarantees a deterministic timeline before start. */
+BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count,
+                                 TT_ErrorCode *out_error)
 {
+    /* Validate input configuration and build runtime tables. */
     TaskHandle_t saved_handles[TT_MAX_TASKS];
     uint8_t hrt_count_per_sf[TT_SUBFRAME_COUNT];
     uint16_t srt_count = 0u;
@@ -823,6 +983,7 @@ BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_
         *out_error = TT_ERR_NONE;
     }
 
+    /* Basic input checks. */
     if (cfg == NULL)
     {
         return tt_fail_cfg(TT_ERR_CFG_NULL, 0u, out_error);
@@ -835,6 +996,7 @@ BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_
 
     memset(hrt_count_per_sf, 0, sizeof(hrt_count_per_sf));
 
+    /* Validate each task and count HRT/SRT limits. */
     for (uint16_t i = 0u; i < task_count; i++)
     {
         if (cfg[i].xTaskType == TT_HRT)
@@ -870,6 +1032,7 @@ BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_
         }
     }
 
+    /* Rebuild scheduler state atomically. */
     taskENTER_CRITICAL();
 
     tt.configured = 0u;
@@ -897,6 +1060,7 @@ BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_
     tt.running_task_idx = -1;
     tt.idle = 1u;
 
+    /* Build runtime records and timeline lists. */
     for (uint16_t i = 0; i < task_count; i++)
     {
         tt.rt[i].state = RT_INACTIVE;
@@ -917,6 +1081,7 @@ BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_
         }
     }
 
+    /* Sort each subframe by start time and verify no overlaps. */
     for (uint8_t sf = 0; sf < TT_SUBFRAME_COUNT; sf++)
     {
         if (tt.table.hrt[sf].count > 1u)
@@ -949,16 +1114,22 @@ BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_
     return pdPASS;
 }
 
+/* Configure scheduler without returning a detailed error code. */
 void vTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
 {
+    /* Convenience wrapper that ignores detailed error codes. */
     (void)xTTConfigureScheduler(cfg, task_count, NULL);
 }
 
-/* vTTStart initializes and starts the TT environment:
- * it verifies configuration, ensures persistent static workers exist,
- * ensures the trace drain task exists, and resets per-frame cursors. */
+/* Start the TT scheduler and initialize the first major frame.
+ * What it does:
+ * - Creates persistent worker tasks (one per TT task) if missing.
+ * - Ensures the trace drain task exists.
+ * - Resets runtime metrics and frame cursors.
+ * Why it matters: after this call, the tick hook can dispatch tasks. */
 void vTTStart(void)
 {
+    /* Start the scheduler: ensure tasks exist and reset frame state. */
     if (tt.configured == 0u)
     {
         vTTErrorHook(TT_ERR_RT_NOT_CONFIGURED, 0u, xTaskGetTickCount());
@@ -979,14 +1150,9 @@ void vTTStart(void)
         if (tt.rt[i].handle == NULL)
         {
             tt_task_ids[i] = i;
-            tt.rt[i].handle =
-                xTTCreateTaskStatic(tt_worker_task,
-                                     tt.cfg[i].pcTaskName,
-                                     TT_TASK_STACK_WORDS,
-                                     &tt_task_ids[i],
-                                     tt.rt[i].xTaskType,
-                                     tt_task_stacks[i],
-                                     &tt_task_tcbs[i]);
+            tt.rt[i].handle = xTTCreateTaskStatic(
+                tt_worker_task, tt.cfg[i].pcTaskName, TT_TASK_STACK_WORDS, &tt_task_ids[i],
+                tt.rt[i].xTaskType, tt_task_stacks[i], &tt_task_tcbs[i]);
             configASSERT(tt.rt[i].handle != NULL);
         }
 
@@ -1012,13 +1178,12 @@ void vTTStart(void)
     if (tt_trace_drain_handle == NULL)
     {
         tt_trace_drain_handle =
-            xTaskCreateStatic(vTTTraceDrainTask, "TT_TRACE", TT_TRACE_DRAIN_TASK_STACK_WORDS,
-                              NULL, TT_TRACE_DRAIN_PRIORITY, tt_trace_drain_stack,
-                              &tt_trace_drain_tcb);
+            xTaskCreateStatic(vTTTraceDrainTask, "TT_TRACE", TT_TRACE_DRAIN_TASK_STACK_WORDS, NULL,
+                              TT_TRACE_DRAIN_PRIORITY, tt_trace_drain_stack, &tt_trace_drain_tcb);
         configASSERT(tt_trace_drain_handle != NULL);
     }
 
-    /* Initialize timeline */
+    /* Initialize timeline and per-frame metrics. */
     tt.major_start_tick = xTaskGetTickCount();
     tt.running_task_idx = -1;
     tt.idle = 1u;
@@ -1041,13 +1206,23 @@ void vTTStart(void)
     vTTTraceResetBase(tt.major_start_tick + 1u);
 }
 
-static inline void prvTTAccumulateSchedulerCyclesFromISR(TickType_t xNow, uint32_t ulSchedBeginCycle)
+/* Accumulate scheduling overhead cycles for this frame (ISR).
+ * Captures the cost of scheduler logic itself. */
+static inline void prvTTAccumulateSchedulerCyclesFromISR(TickType_t xNow,
+                                                         uint32_t ulSchedBeginCycle)
 {
+    /* Accumulate scheduler ISR cost in cycles for this frame. */
     tt_frame_active.scheduler_cycles += (tt_cycle_from_tick_isr(xNow) - ulSchedBeginCycle);
 }
 
+/* Handle the major-frame boundary (ISR).
+ * What it does:
+ * - Forces termination of any task that is still running.
+ * - Resets per-task state, cursor positions, and frame metrics.
+ * Why it matters: each major frame must start with a clean slate. */
 static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t ulSchedBeginCycle)
 {
+    /* Major frame boundary: force-kill unfinished tasks and reset state. */
     if (tt.running_task_idx >= 0)
     {
         uint16_t idx = (uint16_t)tt.running_task_idx;
@@ -1063,6 +1238,7 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
         }
         else
         {
+            /* Force termination and record a deadline miss at frame boundary. */
             tt_metrics_record_runtime_stop(idx, tt_cycle_from_tick_isr(xNow));
             tt_kill_set(idx);
             tt.rt[idx].state = RT_KILLED;
@@ -1075,6 +1251,7 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
         }
     }
 
+    /* Reset all task states for the next major frame. */
     for (uint16_t i = 0u; i < tt.task_count; i++)
     {
         if ((int16_t)i == tt.running_task_idx)
@@ -1088,6 +1265,7 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
     }
 
     prvTTAccumulateSchedulerCyclesFromISR(xNow, ulSchedBeginCycle);
+    /* Snapshot metrics and start next frame timing. */
     tt_metrics_finalize_frame_from_isr(xNow, tt_cycle_from_tick_isr(xNow));
 
     tt.major_start_tick = xNow;
@@ -1099,6 +1277,7 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
     }
     tt.srt.srt_pos = 0u;
 
+    /* Enter idle state if nothing is running. */
     if (tt.idle == 0u)
     {
         vTTTraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
@@ -1113,8 +1292,14 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
     return pdTRUE;
 }
 
+/* Inspect the currently running task (ISR).
+ * What it does:
+ * - If an HRT task passed its end time, it is force-killed and reported.
+ * - If any task is DONE, clears the running slot and advances SRT.
+ * Why it matters: keeps the CPU slot consistent and enforces deadlines. */
 static void prvTTHandleRunningTaskStateFromISR(TickType_t xNow)
 {
+    /* Check the currently running task for deadline and completion. */
     if (tt.running_task_idx < 0)
     {
         return;
@@ -1126,6 +1311,7 @@ static void prvTTHandleRunningTaskStateFromISR(TickType_t xNow)
     {
         TickType_t xEndAbs = tt.major_start_tick + tt.rt[idx].end_tick;
 
+        /* If HRT exceeded its end window, force termination. */
         if ((tt.rt[idx].state == RT_RUNNING) && (xNow >= xEndAbs))
         {
             tt_metrics_record_runtime_stop(idx, tt_cycle_from_tick_isr(xNow));
@@ -1139,6 +1325,7 @@ static void prvTTHandleRunningTaskStateFromISR(TickType_t xNow)
         }
     }
 
+    /* If task completed, clear running slot and advance SRT if needed. */
     if (tt.rt[idx].state == RT_DONE)
     {
         tt.running_task_idx = -1;
@@ -1149,8 +1336,15 @@ static void prvTTHandleRunningTaskStateFromISR(TickType_t xNow)
     }
 }
 
-static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow, uint32_t ulSchedBeginCycle)
+/* Attempt to dispatch the next HRT task for this subframe (ISR).
+ * What it does:
+ * - If an SRT is running and an HRT start time has arrived, preempts it.
+ * - If CPU is free and start time reached, releases the HRT task.
+ * Why it matters: HRT tasks have strict windows and highest priority. */
+static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow,
+                                             uint32_t ulSchedBeginCycle)
 {
+    /* Try to dispatch the next HRT task for this subframe. */
     TT_SubframeHrtList *list = &tt.table.hrt[sf];
     uint8_t pos = tt.cursor.next_hrt_pos[sf];
     uint8_t cpu_busy = (tt.running_task_idx >= 0) ? 1u : 0u;
@@ -1163,6 +1357,7 @@ static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow, uint32
     uint16_t idx = (uint16_t)list->task_idx[pos];
     TickType_t xStartAbs = tt.major_start_tick + tt.rt[idx].start_tick;
 
+    /* If HRT must start now and an SRT is running, preempt it. */
     if ((xNow >= xStartAbs) && (tt.running_task_idx >= 0))
     {
         uint16_t running_idx = (uint16_t)tt.running_task_idx;
@@ -1179,6 +1374,7 @@ static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow, uint32
     }
 
     cpu_busy = (tt.running_task_idx >= 0) ? 1u : 0u;
+    /* Not yet time or CPU is busy with another HRT. */
     if ((xNow < xStartAbs) || (cpu_busy != 0u))
     {
         return pdFALSE;
@@ -1197,12 +1393,19 @@ static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow, uint32
     return pdTRUE;
 }
 
+/* Attempt to dispatch the next SRT task if CPU is idle (ISR).
+ * What it does:
+ * - If no task is running, releases the next SRT in round-robin order.
+ * - If nothing can run, marks the system as idle for trace/metrics.
+ * Why it matters: fills unused CPU time while preserving HRT priority. */
 static void prvTTTryDispatchSrtFromISR(uint8_t sf, TickType_t xNow)
 {
+    /* Try to dispatch the next SRT task if CPU is idle. */
     (void)sf;
 
     if ((tt.running_task_idx >= 0) || (tt.srt.count == 0u))
     {
+        /* If we just became idle, emit an idle-start trace. */
         if ((tt.running_task_idx < 0) && (tt.idle == 0u))
         {
             vTTTraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
@@ -1231,11 +1434,19 @@ static void prvTTTryDispatchSrtFromISR(uint8_t sf, TickType_t xNow)
 /* =========================
  * Tick hook: scheduling core (ISR context)
  * ========================= */
+/* Tick hook entry point that drives TT scheduling (ISR).
+ * High-level flow:
+ * 1) Compute time since major-frame start to find current subframe.
+ * 2) If at major-frame boundary, finalize metrics and reset state.
+ * 3) Otherwise: update running task state, try HRT, then try SRT.
+ * Why it matters: this is the deterministic heartbeat of the scheduler. */
 void vTTTickHook(void)
 {
+    /* Main TT scheduler logic, called from the RTOS tick ISR. */
     TickType_t xNow = xTaskGetTickCountFromISR();
     uint32_t ulSchedBeginCycle = tt_cycle_from_tick_isr(xNow);
 
+    /* If not configured, do nothing. */
     if (tt.configured == 0u)
     {
         return;
@@ -1246,6 +1457,7 @@ void vTTTickHook(void)
         TickType_t xMajorLen = tt_major_ticks();
         TickType_t xSubframeLen = tt_subframe_ticks();
 
+        /* Guard against invalid time settings. */
         if ((xMajorLen == 0u) || (xSubframeLen == 0u))
         {
             vTTErrorHook(TT_ERR_CFG_TIME_BOUNDS, 0u, xNow);
@@ -1253,6 +1465,7 @@ void vTTTickHook(void)
             return;
         }
 
+        /* Major frame boundary: reset and finalize metrics. */
         if (xDelta >= xMajorLen)
         {
             (void)prvTTHandleMajorFrameBoundaryFromISR(xNow, ulSchedBeginCycle);
@@ -1266,6 +1479,7 @@ void vTTTickHook(void)
                 sf = (TT_SUBFRAME_COUNT - 1u);
             }
 
+            /* Update running task state and attempt dispatch. */
             prvTTHandleRunningTaskStateFromISR(xNow);
 
             if (prvTTTryDispatchHrtFromISR(sf, xNow, ulSchedBeginCycle) == pdTRUE)
