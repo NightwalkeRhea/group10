@@ -35,6 +35,8 @@ static volatile uint32_t ulSawStartTask0 = 0U;
 static volatile uint32_t ulSawEndTask0 = 0U;
 static volatile uint32_t ulSawStartTask1 = 0U;
 static volatile uint32_t ulSawEndTask1 = 0U;
+static volatile uint32_t ulSawReleaseTask0 = 0U;
+static volatile uint32_t ulSawReleaseTask1 = 0U;
 static volatile uint32_t ulSawDeadlineMissTask0 = 0U;
 static volatile uint32_t ulSawForcedTerminationDeadline = 0U;
 static volatile uint32_t ulSawForcedTerminationPreempt = 0U;
@@ -51,6 +53,8 @@ static void prvResetTraceProbes( void )
     ulSawEndTask0 = 0U;
     ulSawStartTask1 = 0U;
     ulSawEndTask1 = 0U;
+    ulSawReleaseTask0 = 0U;
+    ulSawReleaseTask1 = 0U;
     ulSawDeadlineMissTask0 = 0U;
     ulSawForcedTerminationDeadline = 0U;
     ulSawForcedTerminationPreempt = 0U;
@@ -93,6 +97,8 @@ static void prvTraceSink( const TT_TraceEvent * pxEvent,
 
     if( ( pxEvent->task_id == 0U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_RELEASED ) )
     {
+        ulSawReleaseTask0 = 1U;
+
         if( xReleaseTickTask0 == 0U )
         {
             xReleaseTickTask0 = pxEvent->tick;
@@ -100,6 +106,8 @@ static void prvTraceSink( const TT_TraceEvent * pxEvent,
     }
     else if( ( pxEvent->task_id == 1U ) && ( pxEvent->event == ( uint8_t ) TT_TRACE_TASK_RELEASED ) )
     {
+        ulSawReleaseTask1 = 1U;
+
         if( xReleaseTickTask1 == 0U )
         {
             xReleaseTickTask1 = pxEvent->tick;
@@ -832,6 +840,16 @@ static int prvTestJitterConsistency( void )
     }
 
     if( prvWaitUntil( &ulQuickTask1Runs, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitUntil( &ulSawReleaseTask0, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( prvWaitUntil( &ulSawReleaseTask1, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
         return 1;
     }

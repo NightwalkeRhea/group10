@@ -3,6 +3,20 @@
     "tasks": [
         {
             "type": "shell",
+            "label": "qemu-uart-tail",
+            "command": "bash",
+            "args": [
+                "-lc",
+                "mkdir -p App/output && touch App/output/qemu_gdb.log && tail -f App/output/qemu_gdb.log"
+            ],
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            }
+        },
+        {
+            "type": "shell",
             "label": "build-App",
             "command": "make",
             "args": [
@@ -29,7 +43,8 @@
             ],
             "problemMatcher": [],
             "presentation": {
-                "reveal": "silent"
+                "reveal": "always",
+                "panel": "dedicated"
             }
         },
         {
@@ -45,6 +60,15 @@
             "presentation": {
                 "reveal": "silent"
             }
+        },
+        {
+            "label": "qemu-gdb-restart",
+            "dependsOrder": "sequence",
+            "dependsOn": [
+                "qemu-gdb-stop",
+                "qemu-gdb-server"
+            ],
+            "problemMatcher": []
         }
     ]
 }
