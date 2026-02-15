@@ -62,18 +62,26 @@ static const char *prvTerminationReasonName(uint16_t reason)
     }
 }
 
+static TickType_t xTraceBaseTick = 0u;
+static uint8_t ucTraceBaseSet = 0u;
+
 static TickType_t prvTraceDisplayTick(TickType_t tick)
 {
-    static TickType_t xBaseTick = 0u;
-    static uint8_t ucBaseSet = 0u;
-
-    if (ucBaseSet == 0u)
+    if (ucTraceBaseSet == 0u)
     {
-        xBaseTick = tick;
-        ucBaseSet = 1u;
+        xTraceBaseTick = tick;
+        ucTraceBaseSet = 1u;
     }
 
-    return (tick - xBaseTick);
+    return (tick - xTraceBaseTick);
+}
+
+void vTT_TraceResetBase(TickType_t xBaseTick)
+{
+    taskENTER_CRITICAL();
+    xTraceBaseTick = xBaseTick;
+    ucTraceBaseSet = 1u;
+    taskEXIT_CRITICAL();
 }
 
 /* Optional trace export hook.

@@ -32,12 +32,23 @@ static uint8_t diag_events[8];
  * WCET simulation helper
  * ========================= */
 
-static void busy_wait(uint32_t loops)
+/* Check kill requests periodically to bound post-preemption run time. */
+static uint8_t prvBusyWaitOrKill(uint16_t id, uint32_t loops)
 {
-    for (volatile uint32_t i = 0; i < loops; i++)
+    for (volatile uint32_t i = 0u; i < loops; i++)
     {
         __asm volatile("nop");
+
+        if ((i & 0x1fu) == 0u)
+        {
+            if (vTT_KillRequested(id) != 0u)
+            {
+                return 1u;
+            }
+        }
     }
+
+    return (vTT_KillRequested(id) != 0u) ? 1u : 0u;
 }
 
 /* =========================
@@ -56,9 +67,7 @@ void vTask1_InputScan(void *arg)
         raw_inputs[i] = gpio_state[i];
     }
 
-    busy_wait(280000u);
-
-    if (vTT_KillRequested(id))
+    if (prvBusyWaitOrKill(id, 260000u) != 0u)
     {
         vTT_MarkDoneAndPark(id);
         return;
@@ -79,9 +88,7 @@ void vTask2_Debounce(void *arg)
         filtered_inputs[i] = (raw_inputs[i] != 0u);
     }
 
-    busy_wait(360000u);
-
-    if (vTT_KillRequested(id))
+    if (prvBusyWaitOrKill(id, 260000u) != 0u)
     {
         vTT_MarkDoneAndPark(id);
         return;
@@ -102,9 +109,7 @@ void vTask3_LocalProcessing(void *arg)
         local_requests[i] = filtered_inputs[i];
     }
 
-    busy_wait(420000u);
-
-    if (vTT_KillRequested(id))
+    if (prvBusyWaitOrKill(id, 260000u) != 0u)
     {
         vTT_MarkDoneAndPark(id);
         return;
@@ -125,9 +130,7 @@ void vTask4_CANRX(void *arg)
         can_state[i] = can_rx_buffer[i];
     }
 
-    busy_wait(360000u);
-
-    if (vTT_KillRequested(id))
+    if (prvBusyWaitOrKill(id, 230000u) != 0u)
     {
         vTT_MarkDoneAndPark(id);
         return;
@@ -148,9 +151,7 @@ void vTask5_BodyLogic(void *arg)
         output_commands[i] = local_requests[i] | can_state[i];
     }
 
-    busy_wait(520000u);
-
-    if (vTT_KillRequested(id))
+    if (prvBusyWaitOrKill(id, 320000u) != 0u)
     {
         vTT_MarkDoneAndPark(id);
         return;
@@ -171,9 +172,7 @@ void vTask6_Output(void *arg)
         can_tx_buffer[i] = output_commands[i];
     }
 
-    busy_wait(360000u);
-
-    if (vTT_KillRequested(id))
+    if (prvBusyWaitOrKill(id, 230000u) != 0u)
     {
         vTT_MarkDoneAndPark(id);
         return;
@@ -195,9 +194,7 @@ void vTask7_Diagnostics(void *arg)
 
     diag_events[0]++;
 
-    busy_wait(300000u);
-
-    if (vTT_KillRequested(id))
+    if (prvBusyWaitOrKill(id, 260000u) != 0u)
     {
         vTT_MarkDoneAndPark(id);
         return;
@@ -214,9 +211,7 @@ void vTask8_Logging(void *arg)
     uint16_t id = vTT_GetMyId();
 
 
-    busy_wait(360000u);
-
-    if (vTT_KillRequested(id))
+    if (prvBusyWaitOrKill(id, 260000u) != 0u)
     {
         vTT_MarkDoneAndPark(id);
         return;

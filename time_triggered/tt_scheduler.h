@@ -104,5 +104,9 @@ void vTT_TraceEmit(const TT_TraceEvent *event);
 
 /* Periodic metrics drain hook (called by trace drain task). */
 void vTT_MetricsDrain(void);
+void vTT_SetMetricsPrintEnabled(uint8_t ucEnable);
+
+/* Reset trace display tick base used by printf trace sink. */
+void vTT_TraceResetBase(TickType_t xBaseTick);
 
 #endif /* TT_SCHEDULER_H */

@@ -68,6 +68,11 @@ __attribute__((weak)) void vTT_TraceEmit(const TT_TraceEvent *event)
     (void)event;
 }
 
+__attribute__((weak)) void vTT_TraceResetBase(TickType_t xBaseTick)
+{
+    (void)xBaseTick;
+}
+
 /* =========================
  *  Internal types
  * ========================= */
@@ -183,6 +188,7 @@ static volatile uint32_t tt_metrics_reports_dropped = 0u;
 static TT_RuntimeMetricsSummary tt_metrics_summary;
 static volatile uint8_t tt_metrics_summary_valid = 0u;
 static uint8_t tt_cycles_enabled = 0u;
+static volatile uint8_t tt_metrics_print_enabled = 1u;
 
 /* =========================
  * Helpers
@@ -376,7 +382,6 @@ static void tt_metrics_finalize_frame_from_isr(TickType_t frame_end_tick, uint32
         memcpy(&tt_frame_report, &tt_frame_active, sizeof(tt_frame_report));
         memcpy(tt_metrics_report, tt_metrics_active, sizeof(tt_metrics_report));
         tt_metrics_report_pending = 1u;
-        TT_TraceLogFromISR(TT_TRACE_METRICS_MARKER, 0u, 0u);
     }
 
     memset(tt_metrics_active, 0, sizeof(tt_metrics_active));
@@ -632,8 +637,17 @@ void vTT_MetricsDrain(void)
     uint16_t task_count;
     uint16_t hrt_count;
     uint32_t frame_overhead_x100;
-    uint32_t major_budget_cycles;
+    uint32_t frame_overhead_pct_whole;
+    uint32_t frame_overhead_pct_frac;
     uint8_t report_ready = 0u;
+
+    if (tt_metrics_print_enabled == 0u)
+    {
+        taskENTER_CRITICAL();
+        tt_metrics_report_pending = 0u;
+        taskEXIT_CRITICAL();
+        return;
+    }
 
     taskENTER_CRITICAL();
     if (tt_metrics_report_pending != 0u)
@@ -662,52 +676,47 @@ void vTT_MetricsDrain(void)
 
     hrt_count = tt_count_hrt_tasks();
     frame_overhead_x100 = tt_percent_x100(frame.scheduler_cycles, frame.total_cycles);
-    major_budget_cycles = tt_us_to_cycles(TT_MAJOR_US);
+    frame_overhead_pct_whole = frame_overhead_x100 / 100u;
+    frame_overhead_pct_frac = frame_overhead_x100 % 100u;
 
-    printf("[TT_FRAME_METRIC] frame=%u tick_start=%u tick_end=%u sched_us=%u total_us=%u cpu_overhead_x100=%u\n",
+    printf("[TT_FRAME_METRIC] frame=%u tick_start=%u tick_end=%u sched_us=%u total_us=%u cpu_overhead_pct=%u.%02u\n",
            (unsigned)frame.frame_index,
            (unsigned)frame.start_tick,
            (unsigned)frame.end_tick,
            (unsigned)tt_cycles_to_us(frame.scheduler_cycles),
-           (unsigned)tt_cycles_to_us(frame.total_cycles),
-           (unsigned)frame_overhead_x100);
+            (unsigned)tt_cycles_to_us(frame.total_cycles),
+           (unsigned)frame_overhead_pct_whole,
+           (unsigned)frame_overhead_pct_frac);
 
     for (uint16_t i = 0u; i < task_count; i++)
     {
         TT_TaskMetricsFrame *m = &task_metrics[i];
         uint32_t runtime_us = tt_cycles_to_us(m->runtime_cycles);
-        uint32_t cpu_x100;
         const char *jitter_status;
 
         if (task_types[i] == TT_HRT)
         {
-            uint32_t minor_budget_cycles = tt_us_to_cycles(TT_SUBFRAME_US);
-
-            cpu_x100 = tt_percent_x100(m->runtime_cycles, minor_budget_cycles);
             jitter_status = (m->jitter_samples == 0u) ? "NO_SAMPLE" :
                             (m->jitter_max_ticks <= (TickType_t)TT_MAX_RELEASE_JITTER_TICKS) ? "PASS" :
                             "FAIL";
 
-            printf("[TT_TASK_METRIC] frame=%u minor=%u task=%u type=HRT runs=%u runtime_us=%u cpu_minor_x100=%u jitter_ticks=%u status=%s\n",
+            printf("[TT_TASK_METRIC] frame=%u minor=%u task=%u type=HRT runs=%u runtime_us=%u jitter_ticks=%u status=%s\n",
                    (unsigned)frame.frame_index,
                    (unsigned)m->last_minor_frame,
                    (unsigned)i,
                    (unsigned)m->release_count,
                    (unsigned)runtime_us,
-                   (unsigned)cpu_x100,
                    (unsigned)m->jitter_max_ticks,
                    jitter_status);
         }
         else
         {
-            cpu_x100 = tt_percent_x100(m->runtime_cycles, major_budget_cycles);
-            printf("[TT_TASK_METRIC] frame=%u minor=%u task=%u type=SRT runs=%u runtime_us=%u cpu_major_x100=%u jitter_ticks=NA status=PASS\n",
+            printf("[TT_TASK_METRIC] frame=%u minor=%u task=%u type=SRT runs=%u runtime_us=%u jitter_ticks=NA status=PASS\n",
                    (unsigned)frame.frame_index,
                    (unsigned)m->last_minor_frame,
                    (unsigned)i,
                    (unsigned)m->release_count,
-                   (unsigned)runtime_us,
-                   (unsigned)cpu_x100);
+                   (unsigned)runtime_us);
         }
     }
 
@@ -719,11 +728,12 @@ void vTT_MetricsDrain(void)
 
     if (task_count <= (uint16_t)TT_CPU_OVERHEAD_TASK_LIMIT)
     {
-        printf("[TT_REQ] frame=%u cpu_overhead_le_%u_pct=%s value_x100=%u tasks=%u hrt=%u\n",
+        printf("[TT_REQ] frame=%u cpu_overhead_le_%u_pct=%s value_pct=%u.%02u tasks=%u hrt=%u\n",
                (unsigned)frame.frame_index,
                (unsigned)TT_CPU_OVERHEAD_MAX_PCT,
                ((frame_overhead_x100 / 100u) <= (uint32_t)TT_CPU_OVERHEAD_MAX_PCT) ? "PASS" : "FAIL",
-               (unsigned)frame_overhead_x100,
+               (unsigned)frame_overhead_pct_whole,
+               (unsigned)frame_overhead_pct_frac,
                (unsigned)task_count,
                (unsigned)hrt_count);
     }
@@ -766,6 +776,17 @@ BaseType_t xTT_GetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary)
     taskEXIT_CRITICAL();
 
     return rc;
+}
+
+void vTT_SetMetricsPrintEnabled(uint8_t ucEnable)
+{
+    taskENTER_CRITICAL();
+    tt_metrics_print_enabled = (ucEnable != 0u) ? 1u : 0u;
+    if (tt_metrics_print_enabled == 0u)
+    {
+        tt_metrics_report_pending = 0u;
+    }
+    taskEXIT_CRITICAL();
 }
 
 const char *pcTT_GetTaskName(uint16_t id)
@@ -1012,6 +1033,7 @@ void vTT_Start(void)
         tt.cursor.next_hrt_pos[sf] = 0u;
     }
     tt.srt.srt_pos = 0u;
+    vTT_TraceResetBase(tt.major_start_tick);
 }
 
 static inline void prvTTAccumulateSchedulerCyclesFromISR(TickType_t xNow, uint32_t ulSchedBeginCycle)
@@ -1025,14 +1047,26 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
     {
         uint16_t idx = (uint16_t)tt.running_task_idx;
 
-        tt_metrics_record_runtime_stop(idx, tt_cycle_from_tick_isr(xNow));
-        tt_kill_set(idx);
-        tt.rt[idx].state = RT_KILLED;
-        TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, idx, TT_TERM_FRAME_BOUNDARY);
-
-        if (tt.rt[idx].type == TT_SRT)
+        if (tt.rt[idx].state == RT_DONE)
         {
-            tt_srt_advance();
+            /* Task already completed before frame edge; do not emit a false kill. */
+            tt.running_task_idx = -1;
+            if (tt.rt[idx].type == TT_SRT)
+            {
+                tt_srt_advance();
+            }
+        }
+        else
+        {
+            tt_metrics_record_runtime_stop(idx, tt_cycle_from_tick_isr(xNow));
+            tt_kill_set(idx);
+            tt.rt[idx].state = RT_KILLED;
+            TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, idx, TT_TERM_FRAME_BOUNDARY);
+
+            if (tt.rt[idx].type == TT_SRT)
+            {
+                tt_srt_advance();
+            }
         }
     }
 
@@ -1064,6 +1098,11 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
     {
         TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
         tt.idle = 1u;
+    }
+
+    if (tt_metrics_report_pending != 0u)
+    {
+        TT_TraceLogFromISR(TT_TRACE_METRICS_MARKER, 0u, 0u);
     }
 
     return pdTRUE;

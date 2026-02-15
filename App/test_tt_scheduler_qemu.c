@@ -940,50 +940,55 @@ static int prvRunOne( const char * pcName,
 /* Run scheduler validation/regression tests in QEMU target context. */
 int iTTSchedulerRunTests( void )
 {
-    int iRc;
+    int iRc = 0;
+
+    vTT_SetMetricsPrintEnabled( 0u );
 
     iRc = prvRunOne( "TTSchedCfgNull", prvTestCfgRejectsNullCfg );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedCfgCount", prvTestCfgRejectsZeroTaskCount );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedCfgTimeOrder", prvTestCfgRejectsTimeOrder );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedCfgSubframe", prvTestCfgRejectsInvalidSubframe );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedCfgTooManyHrt", prvTestCfgRejectsTooManyHrtInSubframe );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedCfgOverlap", prvTestCfgRejectsHrtOverlap );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedNominalRun", prvTestNominalHrtRun );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedDeadlineMiss", prvTestDeadlineMiss );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedMinimalGap", prvTestMinimalGap );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedSrtPreempt", prvTestSrtPreemptionByHrt );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedNoOverlap", prvTestNoOverlapDuringSrtKillPreempt );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedFrameRepeat", prvTestFrameRolloverRepeatability );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedJitter", prvTestJitterConsistency );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedCpuOverhead8", prvTestCpuOverheadRequirement8Tasks );
-    if( iRc != 0 ) { return iRc; }
+    if( iRc != 0 ) { goto done; }
 
     printf( "TT SCHED TESTS: PASS\n" );
-    return 0;
+
+done:
+    vTT_SetMetricsPrintEnabled( 1u );
+    return iRc;
 }
