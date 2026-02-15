@@ -164,6 +164,7 @@ typedef struct
  *  Static scheduler state
  * ========================= */
 static TT_Scheduler tt;
+static TT_TaskCfg tt_cfg_copy[TT_MAX_TASKS];
 static TT_TaskRt tt_rt[TT_MAX_TASKS];
 static StaticTask_t tt_task_tcbs[TT_MAX_TASKS];
 static StackType_t tt_task_stacks[TT_MAX_TASKS][TT_TASK_STACK_WORDS];
@@ -888,7 +889,9 @@ BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_
     memset((void *)tt_kill_mask, 0, sizeof(tt_kill_mask));
     tt_metrics_reset_all();
 
-    tt.cfg = cfg;
+    /* Keep an internal copy: caller may pass stack-allocated configs. */
+    (void)memcpy(tt_cfg_copy, cfg, ((size_t)task_count) * sizeof(TT_TaskCfg));
+    tt.cfg = tt_cfg_copy;
     tt.rt = tt_rt;
     tt.task_count = task_count;
     tt.running_task_idx = -1;
@@ -897,15 +900,15 @@ BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_
     for (uint16_t i = 0; i < task_count; i++)
     {
         tt.rt[i].state = RT_INACTIVE;
-        tt.rt[i].xTaskType = cfg[i].xTaskType;
+        tt.rt[i].xTaskType = tt.cfg[i].xTaskType;
         tt.rt[i].run_timing_active = 0u;
 
-        tt.rt[i].start_tick = tt_us_to_ticks(cfg[i].ulStartUs);
-        tt.rt[i].end_tick = tt_us_to_ticks(cfg[i].ulEndUs);
+        tt.rt[i].start_tick = tt_us_to_ticks(tt.cfg[i].ulStartUs);
+        tt.rt[i].end_tick = tt_us_to_ticks(tt.cfg[i].ulEndUs);
 
-        if (cfg[i].xTaskType == TT_HRT)
+        if (tt.cfg[i].xTaskType == TT_HRT)
         {
-            TT_SubframeHrtList *L = &tt.table.hrt[cfg[i].usSubframeId];
+            TT_SubframeHrtList *L = &tt.table.hrt[tt.cfg[i].usSubframeId];
             L->task_idx[L->count++] = (uint8_t)i;
         }
         else
