@@ -184,7 +184,7 @@ static BaseType_t prvWaitForMetricsFrame( uint32_t ulMinFrameIndex,
 
     for( ; ; )
     {
-        if( xTT_GetLatestMetricsSummary( &xSummary ) == pdPASS )
+        if( xTTGetLatestMetricsSummary( &xSummary ) == pdPASS )
         {
             if( xSummary.frame_index >= ulMinFrameIndex )
             {
@@ -204,18 +204,18 @@ static BaseType_t prvWaitForMetricsFrame( uint32_t ulMinFrameIndex,
 
 static void prvNominalTask( void * pvArg )
 {
-    const uint16_t usMyId = vTT_GetMyId();
+    const uint16_t usMyId = usTTGetMyId();
 
     ( void ) pvArg;
 
     ulNominalRuns++;
-    vTT_MarkDoneAndPark( usMyId );
+    vTTMarkDoneAndPark( usMyId );
     return;
 }
 
 static void prvOverrunTask( void * pvArg )
 {
-    const uint16_t usMyId = vTT_GetMyId();
+    const uint16_t usMyId = usTTGetMyId();
 
     ( void ) pvArg;
 
@@ -223,9 +223,9 @@ static void prvOverrunTask( void * pvArg )
 
     for( ; ; )
     {
-        if( vTT_KillRequested( usMyId ) != 0U )
+        if( ucTTKillRequested( usMyId ) != 0U )
         {
-            vTT_MarkDoneAndPark( usMyId );
+            vTTMarkDoneAndPark( usMyId );
             return;
         }
 
@@ -235,29 +235,29 @@ static void prvOverrunTask( void * pvArg )
 
 static void prvQuickTask0( void * pvArg )
 {
-    const uint16_t usMyId = vTT_GetMyId();
+    const uint16_t usMyId = usTTGetMyId();
 
     ( void ) pvArg;
 
     ulQuickTask0Runs++;
-    vTT_MarkDoneAndPark( usMyId );
+    vTTMarkDoneAndPark( usMyId );
     return;
 }
 
 static void prvQuickTask1( void * pvArg )
 {
-    const uint16_t usMyId = vTT_GetMyId();
+    const uint16_t usMyId = usTTGetMyId();
 
     ( void ) pvArg;
 
     ulQuickTask1Runs++;
-    vTT_MarkDoneAndPark( usMyId );
+    vTTMarkDoneAndPark( usMyId );
     return;
 }
 
 static void prvSrtSpinTask( void * pvArg )
 {
-    const uint16_t usMyId = vTT_GetMyId();
+    const uint16_t usMyId = usTTGetMyId();
 
     ( void ) pvArg;
 
@@ -265,9 +265,9 @@ static void prvSrtSpinTask( void * pvArg )
 
     for( ; ; )
     {
-        if( vTT_KillRequested( usMyId ) != 0U )
+        if( ucTTKillRequested( usMyId ) != 0U )
         {
-            vTT_MarkDoneAndPark( usMyId );
+            vTTMarkDoneAndPark( usMyId );
             return;
         }
 
@@ -277,34 +277,34 @@ static void prvSrtSpinTask( void * pvArg )
 
 static void prvHrtPreemptTask( void * pvArg )
 {
-    const uint16_t usMyId = vTT_GetMyId();
+    const uint16_t usMyId = usTTGetMyId();
 
     ( void ) pvArg;
 
     ulHrtPreemptRuns++;
-    vTT_MarkDoneAndPark( usMyId );
+    vTTMarkDoneAndPark( usMyId );
     return;
 }
 
 static void prvFrameRepeatTask( void * pvArg )
 {
-    const uint16_t usMyId = vTT_GetMyId();
+    const uint16_t usMyId = usTTGetMyId();
 
     ( void ) pvArg;
 
     ulFrameRuns++;
-    vTT_MarkDoneAndPark( usMyId );
+    vTTMarkDoneAndPark( usMyId );
     return;
 }
 
 static void prvOverheadTask( void * pvArg )
 {
-    const uint16_t usMyId = vTT_GetMyId();
+    const uint16_t usMyId = usTTGetMyId();
 
     ( void ) pvArg;
 
     ulOverheadRuns++;
-    vTT_MarkDoneAndPark( usMyId );
+    vTTMarkDoneAndPark( usMyId );
     return;
 }
 
@@ -312,7 +312,7 @@ static int prvTestCfgRejectsNullCfg( void )
 {
     TT_ErrorCode xErr = TT_ERR_NONE;
 
-    if( xTT_ConfigureScheduler( NULL, 1U, &xErr ) != pdFAIL )
+    if( xTTConfigureScheduler( NULL, 1U, &xErr ) != pdFAIL )
     {
         return 1;
     }
@@ -332,7 +332,7 @@ static int prvTestCfgRejectsZeroTaskCount( void )
 
     ( void ) memset( &xDummy, 0, sizeof( xDummy ) );
 
-    if( xTT_ConfigureScheduler( &xDummy, 0U, &xErr ) != pdFAIL )
+    if( xTTConfigureScheduler( &xDummy, 0U, &xErr ) != pdFAIL )
     {
         return 1;
     }
@@ -351,17 +351,17 @@ static int prvTestCfgRejectsTimeOrder( void )
     const TT_TaskCfg xBadCfg[] =
     {
         {
-            .task_name = "BAD_TIME",
-            .entry = prvNominalTask,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 1000U,
-            .end_us = 1000U
+            .pcTaskName = "BAD_TIME",
+            .pxTaskCode = prvNominalTask,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 1000U,
+            .ulEndUs = 1000U
         }
     };
 
-    if( xTT_ConfigureScheduler( xBadCfg, 1U, &xErr ) != pdFAIL )
+    if( xTTConfigureScheduler( xBadCfg, 1U, &xErr ) != pdFAIL )
     {
         return 1;
     }
@@ -380,17 +380,17 @@ static int prvTestCfgRejectsInvalidSubframe( void )
     const TT_TaskCfg xBadCfg[] =
     {
         {
-            .task_name = "BAD_SF",
-            .entry = prvNominalTask,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = ( uint16_t ) TT_SUBFRAME_COUNT,
-            .start_us = 0U,
-            .end_us = 2000U
+            .pcTaskName = "BAD_SF",
+            .pxTaskCode = prvNominalTask,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = ( uint16_t ) TT_SUBFRAME_COUNT,
+            .ulStartUs = 0U,
+            .ulEndUs = 2000U
         }
     };
 
-    if( xTT_ConfigureScheduler( xBadCfg, 1U, &xErr ) != pdFAIL )
+    if( xTTConfigureScheduler( xBadCfg, 1U, &xErr ) != pdFAIL )
     {
         return 1;
     }
@@ -410,16 +410,16 @@ static int prvTestCfgRejectsTooManyHrtInSubframe( void )
 
     for( uint16_t i = 0U; i < ( uint16_t ) ( TT_MAX_HRT_PER_SUBFRAME + 1U ); i++ )
     {
-        xCfg[ i ].task_name = "HRT";
-        xCfg[ i ].entry = prvNominalTask;
-        xCfg[ i ].arg = NULL;
-        xCfg[ i ].type = TT_HRT;
-        xCfg[ i ].subframe_id = 0U;
-        xCfg[ i ].start_us = ( uint32_t ) i * 500U;
-        xCfg[ i ].end_us = ( ( uint32_t ) i + 1U ) * 1000U;
+        xCfg[ i ].pcTaskName = "HRT";
+        xCfg[ i ].pxTaskCode = prvNominalTask;
+        xCfg[ i ].pvParameters = NULL;
+        xCfg[ i ].xTaskType = TT_HRT;
+        xCfg[ i ].usSubframeId = 0U;
+        xCfg[ i ].ulStartUs = ( uint32_t ) i * 500U;
+        xCfg[ i ].ulEndUs = ( ( uint32_t ) i + 1U ) * 1000U;
     }
 
-    if( xTT_ConfigureScheduler( xCfg, ( uint16_t ) ( TT_MAX_HRT_PER_SUBFRAME + 1U ), &xErr ) != pdFAIL )
+    if( xTTConfigureScheduler( xCfg, ( uint16_t ) ( TT_MAX_HRT_PER_SUBFRAME + 1U ), &xErr ) != pdFAIL )
     {
         return 1;
     }
@@ -438,26 +438,26 @@ static int prvTestCfgRejectsHrtOverlap( void )
     const TT_TaskCfg xBadCfg[] =
     {
         {
-            .task_name = "OV0",
-            .entry = prvQuickTask0,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 1000U,
-            .end_us = 3000U
+            .pcTaskName = "OV0",
+            .pxTaskCode = prvQuickTask0,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 1000U,
+            .ulEndUs = 3000U
         },
         {
-            .task_name = "OV1",
-            .entry = prvQuickTask1,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 2000U,
-            .end_us = 3500U
+            .pcTaskName = "OV1",
+            .pxTaskCode = prvQuickTask1,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 2000U,
+            .ulEndUs = 3500U
         }
     };
 
-    if( xTT_ConfigureScheduler( xBadCfg, 2U, &xErr ) != pdFAIL )
+    if( xTTConfigureScheduler( xBadCfg, 2U, &xErr ) != pdFAIL )
     {
         return 1;
     }
@@ -471,27 +471,27 @@ static int prvTestNominalHrtRun( void )
     const TT_TaskCfg xCfg[] =
     {
         {
-            .task_name = "NOM",
-            .entry = prvNominalTask,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 0U,
-            .end_us = 8000U
+            .pcTaskName = "NOM",
+            .pxTaskCode = prvNominalTask,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 0U,
+            .ulEndUs = 8000U
         }
     };
 
     ulNominalRuns = 0U;
-    TT_ErrorClear();
-    TT_TraceClear();
+    vTTErrorClear();
+    vTTTraceClear();
     prvResetTraceProbes();
-    TT_TraceSetSink( prvTraceSink, NULL );
-    if( xTT_ConfigureScheduler( xCfg, 1U, &xErr ) != pdPASS )
+    vTTTraceSetSink( prvTraceSink, NULL );
+    if( xTTConfigureScheduler( xCfg, 1U, &xErr ) != pdPASS )
     {
         return 1;
     }
 
-    vTT_Start();
+    vTTStart();
 
     if( prvWaitUntil( &ulNominalRuns, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
@@ -508,7 +508,7 @@ static int prvTestNominalHrtRun( void )
         return 1;
     }
 
-    if( TT_ErrorGetCount( TT_ERR_RT_DEADLINE_MISS ) != 0U )
+    if( ulTTErrorGetCount( TT_ERR_RT_DEADLINE_MISS ) != 0U )
     {
         return 1;
     }
@@ -522,27 +522,27 @@ static int prvTestDeadlineMiss( void )
     const TT_TaskCfg xCfg[] =
     {
         {
-            .task_name = "OVR",
-            .entry = prvOverrunTask,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 0U,
-            .end_us = 2000U
+            .pcTaskName = "OVR",
+            .pxTaskCode = prvOverrunTask,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 0U,
+            .ulEndUs = 2000U
         }
     };
 
     ulDeadlineTaskStarts = 0U;
-    TT_ErrorClear();
-    TT_TraceClear();
+    vTTErrorClear();
+    vTTTraceClear();
     prvResetTraceProbes();
-    TT_TraceSetSink( prvTraceSink, NULL );
-    if( xTT_ConfigureScheduler( xCfg, 1U, &xErr ) != pdPASS )
+    vTTTraceSetSink( prvTraceSink, NULL );
+    if( xTTConfigureScheduler( xCfg, 1U, &xErr ) != pdPASS )
     {
         return 1;
     }
 
-    vTT_Start();
+    vTTStart();
 
     if( prvWaitUntil( &ulDeadlineTaskStarts, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
@@ -559,7 +559,7 @@ static int prvTestDeadlineMiss( void )
         return 1;
     }
 
-    if( TT_ErrorGetCount( TT_ERR_RT_DEADLINE_MISS ) == 0U )
+    if( ulTTErrorGetCount( TT_ERR_RT_DEADLINE_MISS ) == 0U )
     {
         return 1;
     }
@@ -573,37 +573,37 @@ static int prvTestMinimalGap( void )
     const TT_TaskCfg xCfg[] =
     {
         {
-            .task_name = "GAP0",
-            .entry = prvQuickTask0,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 0U,
-            .end_us = 1000U
+            .pcTaskName = "GAP0",
+            .pxTaskCode = prvQuickTask0,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 0U,
+            .ulEndUs = 1000U
         },
         {
-            .task_name = "GAP1",
-            .entry = prvQuickTask1,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 2000U,
-            .end_us = 3500U
+            .pcTaskName = "GAP1",
+            .pxTaskCode = prvQuickTask1,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 2000U,
+            .ulEndUs = 3500U
         }
     };
 
     ulQuickTask0Runs = 0U;
     ulQuickTask1Runs = 0U;
-    TT_ErrorClear();
-    TT_TraceClear();
+    vTTErrorClear();
+    vTTTraceClear();
     prvResetTraceProbes();
-    TT_TraceSetSink( prvTraceSink, NULL );
-    if( xTT_ConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
+    vTTTraceSetSink( prvTraceSink, NULL );
+    if( xTTConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
     {
         return 1;
     }
 
-    vTT_Start();
+    vTTStart();
 
     if( prvWaitUntil( &ulQuickTask0Runs, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
@@ -639,37 +639,37 @@ static int prvTestSrtPreemptionByHrt( void )
     const TT_TaskCfg xCfg[] =
     {
         {
-            .task_name = "SRT_SPIN",
-            .entry = prvSrtSpinTask,
-            .arg = NULL,
-            .type = TT_SRT,
-            .subframe_id = 0U,
-            .start_us = 0U,
-            .end_us = 0U
+            .pcTaskName = "SRT_SPIN",
+            .pxTaskCode = prvSrtSpinTask,
+            .pvParameters = NULL,
+            .xTaskType = TT_SRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 0U,
+            .ulEndUs = 0U
         },
         {
-            .task_name = "HRT_PREEMPT",
-            .entry = prvHrtPreemptTask,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 2000U,
-            .end_us = 8000U
+            .pcTaskName = "HRT_PREEMPT",
+            .pxTaskCode = prvHrtPreemptTask,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 2000U,
+            .ulEndUs = 8000U
         }
     };
 
     ulSrtStarts = 0U;
     ulHrtPreemptRuns = 0U;
-    TT_ErrorClear();
-    TT_TraceClear();
+    vTTErrorClear();
+    vTTTraceClear();
     prvResetTraceProbes();
-    TT_TraceSetSink( prvTraceSink, NULL );
-    if( xTT_ConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
+    vTTTraceSetSink( prvTraceSink, NULL );
+    if( xTTConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
     {
         return 1;
     }
 
-    vTT_Start();
+    vTTStart();
 
     if( prvWaitUntil( &ulSrtStarts, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
@@ -695,37 +695,37 @@ static int prvTestNoOverlapDuringSrtKillPreempt( void )
     const TT_TaskCfg xCfg[] =
     {
         {
-            .task_name = "SRT_SPIN2",
-            .entry = prvSrtSpinTask,
-            .arg = NULL,
-            .type = TT_SRT,
-            .subframe_id = 0U,
-            .start_us = 0U,
-            .end_us = 0U
+            .pcTaskName = "SRT_SPIN2",
+            .pxTaskCode = prvSrtSpinTask,
+            .pvParameters = NULL,
+            .xTaskType = TT_SRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 0U,
+            .ulEndUs = 0U
         },
         {
-            .task_name = "HRT_PREEMPT2",
-            .entry = prvHrtPreemptTask,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 2000U,
-            .end_us = 8000U
+            .pcTaskName = "HRT_PREEMPT2",
+            .pxTaskCode = prvHrtPreemptTask,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 2000U,
+            .ulEndUs = 8000U
         }
     };
 
     ulSrtStarts = 0U;
     ulHrtPreemptRuns = 0U;
-    TT_ErrorClear();
-    TT_TraceClear();
+    vTTErrorClear();
+    vTTTraceClear();
     prvResetTraceProbes();
-    TT_TraceSetSink( prvTraceSink, NULL );
-    if( xTT_ConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
+    vTTTraceSetSink( prvTraceSink, NULL );
+    if( xTTConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
     {
         return 1;
     }
 
-    vTT_Start();
+    vTTStart();
 
     if( prvWaitUntil( &ulSrtStarts, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
@@ -756,27 +756,27 @@ static int prvTestFrameRolloverRepeatability( void )
     const TT_TaskCfg xCfg[] =
     {
         {
-            .task_name = "FRAME",
-            .entry = prvFrameRepeatTask,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 0U,
-            .end_us = 3000U
+            .pcTaskName = "FRAME",
+            .pxTaskCode = prvFrameRepeatTask,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 0U,
+            .ulEndUs = 3000U
         }
     };
 
     ulFrameRuns = 0U;
-    TT_ErrorClear();
-    TT_TraceClear();
+    vTTErrorClear();
+    vTTTraceClear();
     prvResetTraceProbes();
-    TT_TraceSetSink( prvTraceSink, NULL );
-    if( xTT_ConfigureScheduler( xCfg, 1U, &xErr ) != pdPASS )
+    vTTTraceSetSink( prvTraceSink, NULL );
+    if( xTTConfigureScheduler( xCfg, 1U, &xErr ) != pdPASS )
     {
         return 1;
     }
 
-    vTT_Start();
+    vTTStart();
 
     /* Major frame is 50 ms in current config, so 3 runs should appear quickly. */
     if( prvWaitUntil( &ulFrameRuns, 3U, pdMS_TO_TICKS( 600U ) ) == pdFALSE )
@@ -793,38 +793,38 @@ static int prvTestJitterConsistency( void )
     const TT_TaskCfg xCfg[] =
     {
         {
-            .task_name = "JIT0",
-            .entry = prvQuickTask0,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 1500U,
-            .end_us = 3000U
+            .pcTaskName = "JIT0",
+            .pxTaskCode = prvQuickTask0,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 1500U,
+            .ulEndUs = 3000U
         },
         {
-            .task_name = "JIT1",
-            .entry = prvQuickTask1,
-            .arg = NULL,
-            .type = TT_HRT,
-            .subframe_id = 0U,
-            .start_us = 4500U,
-            .end_us = 7000U
+            .pcTaskName = "JIT1",
+            .pxTaskCode = prvQuickTask1,
+            .pvParameters = NULL,
+            .xTaskType = TT_HRT,
+            .usSubframeId = 0U,
+            .ulStartUs = 4500U,
+            .ulEndUs = 7000U
         }
     };
     TickType_t xExpectedDelta;
 
     ulQuickTask0Runs = 0U;
     ulQuickTask1Runs = 0U;
-    TT_ErrorClear();
-    TT_TraceClear();
+    vTTErrorClear();
+    vTTTraceClear();
     prvResetTraceProbes();
-    TT_TraceSetSink( prvTraceSink, NULL );
-    if( xTT_ConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
+    vTTTraceSetSink( prvTraceSink, NULL );
+    if( xTTConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
     {
         return 1;
     }
 
-    vTT_Start();
+    vTTStart();
 
     if( prvWaitUntil( &ulQuickTask0Runs, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
     {
@@ -874,28 +874,28 @@ static int prvTestCpuOverheadRequirement8Tasks( void )
     TT_RuntimeMetricsSummary xSummary;
     const TT_TaskCfg xCfg[] =
     {
-        { .task_name = "OVH0", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 0U,    .end_us = 1000U },
-        { .task_name = "OVH1", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 1000U, .end_us = 2000U },
-        { .task_name = "OVH2", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 2000U, .end_us = 3000U },
-        { .task_name = "OVH3", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 3000U, .end_us = 4000U },
-        { .task_name = "OVH4", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 4000U, .end_us = 5000U },
-        { .task_name = "OVH5", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 5000U, .end_us = 6000U },
-        { .task_name = "OVH6", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 6000U, .end_us = 7000U },
-        { .task_name = "OVH7", .entry = prvOverheadTask, .arg = NULL, .type = TT_HRT, .subframe_id = 0U, .start_us = 7000U, .end_us = 8000U }
+        { .pcTaskName = "OVH0", .pxTaskCode = prvOverheadTask, .pvParameters = NULL, .xTaskType = TT_HRT, .usSubframeId = 0U, .ulStartUs = 0U,    .ulEndUs = 1000U },
+        { .pcTaskName = "OVH1", .pxTaskCode = prvOverheadTask, .pvParameters = NULL, .xTaskType = TT_HRT, .usSubframeId = 0U, .ulStartUs = 1000U, .ulEndUs = 2000U },
+        { .pcTaskName = "OVH2", .pxTaskCode = prvOverheadTask, .pvParameters = NULL, .xTaskType = TT_HRT, .usSubframeId = 0U, .ulStartUs = 2000U, .ulEndUs = 3000U },
+        { .pcTaskName = "OVH3", .pxTaskCode = prvOverheadTask, .pvParameters = NULL, .xTaskType = TT_HRT, .usSubframeId = 0U, .ulStartUs = 3000U, .ulEndUs = 4000U },
+        { .pcTaskName = "OVH4", .pxTaskCode = prvOverheadTask, .pvParameters = NULL, .xTaskType = TT_HRT, .usSubframeId = 0U, .ulStartUs = 4000U, .ulEndUs = 5000U },
+        { .pcTaskName = "OVH5", .pxTaskCode = prvOverheadTask, .pvParameters = NULL, .xTaskType = TT_HRT, .usSubframeId = 0U, .ulStartUs = 5000U, .ulEndUs = 6000U },
+        { .pcTaskName = "OVH6", .pxTaskCode = prvOverheadTask, .pvParameters = NULL, .xTaskType = TT_HRT, .usSubframeId = 0U, .ulStartUs = 6000U, .ulEndUs = 7000U },
+        { .pcTaskName = "OVH7", .pxTaskCode = prvOverheadTask, .pvParameters = NULL, .xTaskType = TT_HRT, .usSubframeId = 0U, .ulStartUs = 7000U, .ulEndUs = 8000U }
     };
 
     ulOverheadRuns = 0U;
-    TT_ErrorClear();
-    TT_TraceClear();
+    vTTErrorClear();
+    vTTTraceClear();
     prvResetTraceProbes();
-    TT_TraceSetSink( prvTraceSink, NULL );
+    vTTTraceSetSink( prvTraceSink, NULL );
 
-    if( xTT_ConfigureScheduler( xCfg, ( uint16_t ) ( sizeof( xCfg ) / sizeof( xCfg[ 0 ] ) ), &xErr ) != pdPASS )
+    if( xTTConfigureScheduler( xCfg, ( uint16_t ) ( sizeof( xCfg ) / sizeof( xCfg[ 0 ] ) ), &xErr ) != pdPASS )
     {
         return 1;
     }
 
-    vTT_Start();
+    vTTStart();
 
     if( prvWaitUntil( &ulOverheadRuns, 16U, pdMS_TO_TICKS( 800U ) ) == pdFALSE )
     {
@@ -942,7 +942,7 @@ int iTTSchedulerRunTests( void )
 {
     int iRc = 0;
 
-    vTT_SetMetricsPrintEnabled( 0u );
+    vTTSetMetricsPrintEnabled( 0u );
 
     iRc = prvRunOne( "TTSchedCfgNull", prvTestCfgRejectsNullCfg );
     if( iRc != 0 ) { goto done; }
@@ -989,6 +989,6 @@ int iTTSchedulerRunTests( void )
     printf( "TT SCHED TESTS: PASS\n" );
 
 done:
-    vTT_SetMetricsPrintEnabled( 1u );
+    vTTSetMetricsPrintEnabled( 1u );
     return iRc;
 }

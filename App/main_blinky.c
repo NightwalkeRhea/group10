@@ -137,12 +137,12 @@ static void vTimelineCommTestTask(void *pvParameters){
     configASSERT( rc == 0 );
 
     /* Tests use a private trace sink for assertions.
-     * Reset it so vTT_Start() installs the default print sink. */
-    TT_TraceSetSink( NULL, NULL );
+     * Reset it so vTTStart() installs the default print sink. */
+    vTTTraceSetSink( NULL, NULL );
 
     /* After tests pass, switch to generated timeline and start periodic runtime. */
     vGeneratedConfigureScheduler();
-    vTT_Start();
+    vTTStart();
 
     for ( ;; ){
         vTaskDelay(pdMS_TO_TICKS(1000));

@@ -52,7 +52,7 @@ python3 App/config_framework/generate_timeline.py \
 ## Integration status
 
 - `App/generated/tt_generated_schedule.c` is already compiled by `App/Makefile`.
-- Startup path already calls `vGeneratedConfigureScheduler()` before `vTT_Start()` (see `App/main_blinky.c`).
+- Startup path already calls `vGeneratedConfigureScheduler()` before `vTTStart()` (see `App/main_blinky.c`).
 - Generated task entrypoints currently map to functions implemented in `time_triggered/tt_tasks.c`.
 
 ## Remaining TODOs

@@ -9,88 +9,88 @@
 
 #include "FreeRTOS.h"
 
-extern void vTask1_InputScan( void * arg );
-extern void vTask2_Debounce( void * arg );
-extern void vTask3_LocalProcessing( void * arg );
-extern void vTask4_CANRX( void * arg );
-extern void vTask5_BodyLogic( void * arg );
-extern void vTask6_Output( void * arg );
-extern void vTask7_Diagnostics( void * arg );
-extern void vTask8_Logging( void * arg );
+extern void vTask1_InputScan( void * pvParameters );
+extern void vTask2_Debounce( void * pvParameters );
+extern void vTask3_LocalProcessing( void * pvParameters );
+extern void vTask4_CANRX( void * pvParameters );
+extern void vTask5_BodyLogic( void * pvParameters );
+extern void vTask6_Output( void * pvParameters );
+extern void vTask7_Diagnostics( void * pvParameters );
+extern void vTask8_Logging( void * pvParameters );
 
 const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
 {
     {
-        .task_name = "T1_InputScan",
-        .entry = vTask1_InputScan,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 0u,
-        .start_us = 0u,
-        .end_us = 6000u
+        .pcTaskName = "T1_InputScan",
+        .pxTaskCode = vTask1_InputScan,
+        .pvParameters = NULL,
+        .xTaskType = TT_HRT,
+        .usSubframeId = 0u,
+        .ulStartUs = 0u,
+        .ulEndUs = 6000u
     },
     {
-        .task_name = "T2_Debounce",
-        .entry = vTask2_Debounce,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 0u,
-        .start_us = 6000u,
-        .end_us = 10000u
+        .pcTaskName = "T2_Debounce",
+        .pxTaskCode = vTask2_Debounce,
+        .pvParameters = NULL,
+        .xTaskType = TT_HRT,
+        .usSubframeId = 0u,
+        .ulStartUs = 6000u,
+        .ulEndUs = 10000u
     },
     {
-        .task_name = "T3_LocalProc",
-        .entry = vTask3_LocalProcessing,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 1u,
-        .start_us = 10000u,
-        .end_us = 15000u
+        .pcTaskName = "T3_LocalProc",
+        .pxTaskCode = vTask3_LocalProcessing,
+        .pvParameters = NULL,
+        .xTaskType = TT_HRT,
+        .usSubframeId = 1u,
+        .ulStartUs = 10000u,
+        .ulEndUs = 15000u
     },
     {
-        .task_name = "T4_CanRx",
-        .entry = vTask4_CANRX,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 1u,
-        .start_us = 17000u,
-        .end_us = 20000u
+        .pcTaskName = "T4_CanRx",
+        .pxTaskCode = vTask4_CANRX,
+        .pvParameters = NULL,
+        .xTaskType = TT_HRT,
+        .usSubframeId = 1u,
+        .ulStartUs = 17000u,
+        .ulEndUs = 20000u
     },
     {
-        .task_name = "T5_BodyLogic",
-        .entry = vTask5_BodyLogic,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 2u,
-        .start_us = 20000u,
-        .end_us = 26000u
+        .pcTaskName = "T5_BodyLogic",
+        .pxTaskCode = vTask5_BodyLogic,
+        .pvParameters = NULL,
+        .xTaskType = TT_HRT,
+        .usSubframeId = 2u,
+        .ulStartUs = 20000u,
+        .ulEndUs = 26000u
     },
     {
-        .task_name = "T6_Output",
-        .entry = vTask6_Output,
-        .arg = NULL,
-        .type = TT_HRT,
-        .subframe_id = 2u,
-        .start_us = 26000u,
-        .end_us = 30000u
+        .pcTaskName = "T6_Output",
+        .pxTaskCode = vTask6_Output,
+        .pvParameters = NULL,
+        .xTaskType = TT_HRT,
+        .usSubframeId = 2u,
+        .ulStartUs = 26000u,
+        .ulEndUs = 30000u
     },
     {
-        .task_name = "T7_Diagnostics",
-        .entry = vTask7_Diagnostics,
-        .arg = NULL,
-        .type = TT_SRT,
-        .subframe_id = 0u,
-        .start_us = 0u,
-        .end_us = 0u
+        .pcTaskName = "T7_Diagnostics",
+        .pxTaskCode = vTask7_Diagnostics,
+        .pvParameters = NULL,
+        .xTaskType = TT_SRT,
+        .usSubframeId = 0u,
+        .ulStartUs = 0u,
+        .ulEndUs = 0u
     },
     {
-        .task_name = "T8_Logging",
-        .entry = vTask8_Logging,
-        .arg = NULL,
-        .type = TT_SRT,
-        .subframe_id = 0u,
-        .start_us = 0u,
-        .end_us = 0u
+        .pcTaskName = "T8_Logging",
+        .pxTaskCode = vTask8_Logging,
+        .pvParameters = NULL,
+        .xTaskType = TT_SRT,
+        .usSubframeId = 0u,
+        .ulStartUs = 0u,
+        .ulEndUs = 0u
     }
 };
 
@@ -98,5 +98,5 @@ const uint16_t usGeneratedTimelineTaskCount = TT_GENERATED_TASK_COUNT;
 
 void vGeneratedConfigureScheduler( void )
 {
-    vTT_ConfigureScheduler( xGeneratedTimelineTasks, usGeneratedTimelineTaskCount );
+    vTTConfigureScheduler( xGeneratedTimelineTasks, usGeneratedTimelineTaskCount );
 }

@@ -48,36 +48,36 @@ typedef enum
  * ========================= */
 typedef struct
 {
-    const char *task_name;
-    TaskFunction_t entry;
-    void *arg;
+    const char *pcTaskName;
+    TaskFunction_t pxTaskCode;
+    void *pvParameters;
 
-    TT_TaskType type;
+    TT_TaskType xTaskType;
 
     /* For HRT tasks only */
-    uint16_t subframe_id; /* 0 .. TT_SUBFRAME_COUNT-1 */
-    uint32_t start_us;    /* relative to major frame start */
-    uint32_t end_us;      /* deadline relative to major frame start */
+    uint16_t usSubframeId; /* 0 .. TT_SUBFRAME_COUNT-1 */
+    uint32_t ulStartUs;    /* relative to major frame start */
+    uint32_t ulEndUs;      /* deadline relative to major frame start */
 
-    /* For SRT tasks, subframe_id/start_us/end_us are ignored. */
+    /* For SRT tasks, usSubframeId/ulStartUs/ulEndUs are ignored. */
 } TT_TaskCfg;
 
 /* =========================
  *  Scheduler API (called by tasks)
  * ========================= */
-uint16_t vTT_GetMyId(void);
-uint8_t vTT_KillRequested(uint16_t id);
-void vTT_MarkDone(uint16_t id);
-void vTT_MarkDoneAndPark(uint16_t id);
+uint16_t usTTGetMyId(void);
+uint8_t ucTTKillRequested(uint16_t id);
+void vTTMarkDone(uint16_t id);
+void vTTMarkDoneAndPark(uint16_t id);
 
 /* =========================
  *  Scheduler lifecycle API
  * ========================= */
-BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_ErrorCode *out_error);
+BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_ErrorCode *out_error);
 /* wrapper*/
-void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count);
+void vTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count);
 
-void vTT_Start(void);
+void vTTStart(void);
 
 /* Runtime metrics snapshot for requirement checks. cpu_overhead_x100 is
  * percentage scaled by 100 (e.g., 523 => 5.23%). */
@@ -90,23 +90,23 @@ typedef struct
     uint16_t hrt_count;
 } TT_RuntimeMetricsSummary;
 
-BaseType_t xTT_GetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary);
-const char *pcTT_GetTaskName(uint16_t id);
+BaseType_t xTTGetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary);
+const char *pcTTGetTaskName(uint16_t id);
 
 /* =========================
  *  FreeRTOS integration
  * ========================= */
-void vTT_TickHook(void);
-void vTT_ErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick);
+void vTTTickHook(void);
+void vTTErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick);
 
 /* Optional trace export hook (weak). Override to print/serialize trace events. */
-void vTT_TraceEmit(const TT_TraceEvent *event);
+void vTTTraceEmit(const TT_TraceEvent *event);
 
 /* Periodic metrics drain hook (called by trace drain task). */
-void vTT_MetricsDrain(void);
-void vTT_SetMetricsPrintEnabled(uint8_t ucEnable);
+void vTTMetricsDrain(void);
+void vTTSetMetricsPrintEnabled(uint8_t ucEnable);
 
 /* Reset trace display tick base used by printf trace sink. */
-void vTT_TraceResetBase(TickType_t xBaseTick);
+void vTTTraceResetBase(TickType_t xBaseTick);
 
 #endif /* TT_SCHEDULER_H */

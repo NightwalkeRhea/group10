@@ -325,7 +325,7 @@ def _render_header(result: AnalysisResult, task_count: int) -> str:
 extern const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ];
 extern const uint16_t usGeneratedTimelineTaskCount;
 
-/* Call once during init, before vTT_Start(). */
+/* Call once during init, before vTTStart(). */
 void vGeneratedConfigureScheduler( void );
 
 #endif /* TT_GENERATED_SCHEDULE_H */
@@ -341,25 +341,25 @@ def _task_literal(task: TaskSpec) -> str:
     if task.task_type == "HRT":
         return (
             "    {\n"
-            f"        .task_name = \"{task.name}\",\n"
-            f"        .entry = {task.entry},\n"
-            "        .arg = NULL,\n"
-            "        .type = TT_HRT,\n"
-            f"        .subframe_id = {task.subframe_id}u,\n"
-            f"        .start_us = {task.start_us}u,\n"
-            f"        .end_us = {task.end_us}u\n"
+            f"        .pcTaskName = \"{task.name}\",\n"
+            f"        .pxTaskCode = {task.entry},\n"
+            "        .pvParameters = NULL,\n"
+            "        .xTaskType = TT_HRT,\n"
+            f"        .usSubframeId = {task.subframe_id}u,\n"
+            f"        .ulStartUs = {task.start_us}u,\n"
+            f"        .ulEndUs = {task.end_us}u\n"
             "    }"
         )
 
     return (
         "    {\n"
-        f"        .task_name = \"{task.name}\",\n"
-        f"        .entry = {task.entry},\n"
-        "        .arg = NULL,\n"
-        "        .type = TT_SRT,\n"
-        "        .subframe_id = 0u,\n"
-        "        .start_us = 0u,\n"
-        "        .end_us = 0u\n"
+        f"        .pcTaskName = \"{task.name}\",\n"
+        f"        .pxTaskCode = {task.entry},\n"
+        "        .pvParameters = NULL,\n"
+        "        .xTaskType = TT_SRT,\n"
+        "        .usSubframeId = 0u,\n"
+        "        .ulStartUs = 0u,\n"
+        "        .ulEndUs = 0u\n"
         "    }"
     )
 
@@ -380,7 +380,7 @@ def _render_source(result: AnalysisResult) -> str:
             continue
         extern_entries.append(task.entry)
         seen_entries.add(task.entry)
-    externs = "\n".join(f"extern void {entry}( void * arg );" for entry in extern_entries)
+    externs = "\n".join(f"extern void {entry}( void * pvParameters );" for entry in extern_entries)
 
     return f"""/*
  * FreeRTOS V202212.00
@@ -404,7 +404,7 @@ const uint16_t usGeneratedTimelineTaskCount = TT_GENERATED_TASK_COUNT;
 
 void vGeneratedConfigureScheduler( void )
 {{
-    vTT_ConfigureScheduler( xGeneratedTimelineTasks, usGeneratedTimelineTaskCount );
+    vTTConfigureScheduler( xGeneratedTimelineTasks, usGeneratedTimelineTaskCount );
 }}
 """
 
@@ -480,7 +480,7 @@ def _render_report(result: AnalysisResult) -> str:
             "Integration notes",
             "- App/generated/tt_generated_schedule.c is expected to be part of App/Makefile SOURCE_FILES.",
             "- Ensure each generated task entry symbol exists in App/ or time_triggered/ sources.",
-            "- Call vGeneratedConfigureScheduler() before vTT_Start().",
+            "- Call vGeneratedConfigureScheduler() before vTTStart().",
             "- Keep TT_GENERATED_* timing constants aligned with time_triggered/tt_config.h.",
             "",
         ]

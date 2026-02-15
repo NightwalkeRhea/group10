@@ -12,7 +12,7 @@
 #include "tt_trace.h"
 #include <stddef.h>
 
-__attribute__((weak)) void vTT_MetricsDrain(void)
+__attribute__((weak)) void vTTMetricsDrain(void)
 {
 }
 
@@ -44,7 +44,7 @@ static void tt_trace_push(TT_TraceEvent ev)
     tt_trace_head = next;
 }
 /* Fast event capture in ring buffer */
-void TT_TraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info)
+void vTTTraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info)
 {
     TT_TraceEvent ev;
     ev.tick = xTaskGetTickCount();
@@ -57,7 +57,7 @@ void TT_TraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info)
     taskEXIT_CRITICAL();
 }
 
-void TT_TraceLogFromISR(TT_TraceEventType event, uint16_t task_id, uint16_t info)
+void vTTTraceLogFromISR(TT_TraceEventType event, uint16_t task_id, uint16_t info)
 {
     TT_TraceEvent ev;
     ev.tick = xTaskGetTickCountFromISR();
@@ -70,7 +70,7 @@ void TT_TraceLogFromISR(TT_TraceEventType event, uint16_t task_id, uint16_t info
     taskEXIT_CRITICAL_FROM_ISR(saved);
 }
 
-uint8_t TT_TraceGet(TT_TraceEvent *out_event)
+uint8_t ucTTTraceGet(TT_TraceEvent *out_event)
 {
     if (out_event == NULL)
     {
@@ -90,7 +90,7 @@ uint8_t TT_TraceGet(TT_TraceEvent *out_event)
     return 1u;
 }
 
-void TT_TraceClear(void)
+void vTTTraceClear(void)
 {
     taskENTER_CRITICAL();
     tt_trace_head = 0;
@@ -99,7 +99,7 @@ void TT_TraceClear(void)
 }
 
 /* Configure optional sink used by the drain task. */
-void TT_TraceSetSink(TT_TraceSinkFn sink_fn, void *context)
+void vTTTraceSetSink(TT_TraceSinkFn sink_fn, void *context)
 {
     taskENTER_CRITICAL();
     tt_sink = sink_fn;
@@ -110,7 +110,7 @@ void TT_TraceSetSink(TT_TraceSinkFn sink_fn, void *context)
 /* Returns a uint8_t that is 1 if the global tt_sink pointer is non-NULL and 0 otherwise. 
  * The check is performed inside a critical section (taskENTER_CRITICAL/taskEXIT_CRITICAL)
  * as part of the sink-introspection API for safe default sink behavior. */
-uint8_t TT_TraceHasSink(void)
+uint8_t ucTTTraceHasSink(void)
 {
     uint8_t has_sink;
 
@@ -122,21 +122,21 @@ uint8_t TT_TraceHasSink(void)
 }
 
 /* Low-priority drain task that forwards records to the configured sink. */
-void vTT_TraceDrainTask(void *arg)
+void vTTTraceDrainTask(void *arg)
 {
     (void)arg;
 
     for (;;)
     {
         TT_TraceEvent ev;
-        uint8_t had_event = TT_TraceGet(&ev);
+        uint8_t had_event = ucTTTraceGet(&ev);
 
         if (had_event != 0u)
         {
             if ((TT_TraceEventType)ev.event == TT_TRACE_METRICS_MARKER)
             {
                 /* Keep metrics aligned with the trace timeline. */
-                vTT_MetricsDrain();
+                vTTMetricsDrain();
             }
             else if (tt_sink != NULL)
             {
@@ -145,7 +145,7 @@ void vTT_TraceDrainTask(void *arg)
         }
         else
         {
-            vTT_MetricsDrain();
+            vTTMetricsDrain();
             vTaskDelay((TickType_t)TT_TRACE_DRAIN_PERIOD_TICKS);
         }
     }

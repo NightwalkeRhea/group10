@@ -25,14 +25,14 @@
 /* =========================
  *  Trace hooks (keep your module if you have it)
  * ========================= */
-__attribute__((weak)) void TT_TraceLog(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
+__attribute__((weak)) void vTTTraceLog(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
     (void)info;
 }
 
-__attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
+__attribute__((weak)) void vTTTraceLogFromISR(TT_TraceEventType ev, uint16_t task_id, uint16_t info)
 {
     (void)ev;
     (void)task_id;
@@ -41,20 +41,20 @@ __attribute__((weak)) void TT_TraceLogFromISR(TT_TraceEventType ev, uint16_t tas
 
 /* Optional sink registration/drain hooks are weak so scheduler can build
  * even when the trace module is not linked yet. */
-__attribute__((weak)) void TT_TraceSetSink(TT_TraceSinkFn sink_fn, void *context)
+__attribute__((weak)) void vTTTraceSetSink(TT_TraceSinkFn sink_fn, void *context)
 {
     (void)sink_fn;
     (void)context;
 }
 
-__attribute__((weak)) uint8_t TT_TraceHasSink(void)
+__attribute__((weak)) uint8_t ucTTTraceHasSink(void)
 {
     return 0u;
 }
 
-__attribute__((weak)) void vTT_TraceDrainTask(void *arg)
+__attribute__((weak)) void vTTTraceDrainTask(void *pvParameters)
 {
-    (void)arg;
+    (void)pvParameters;
 
     for (;;)
     {
@@ -63,12 +63,12 @@ __attribute__((weak)) void vTT_TraceDrainTask(void *arg)
 }
 
 /* Users can override this hook to print/forward trace records. */
-__attribute__((weak)) void vTT_TraceEmit(const TT_TraceEvent *event)
+__attribute__((weak)) void vTTTraceEmit(const TT_TraceEvent *event)
 {
     (void)event;
 }
 
-__attribute__((weak)) void vTT_TraceResetBase(TickType_t xBaseTick)
+__attribute__((weak)) void vTTTraceResetBase(TickType_t xBaseTick)
 {
     (void)xBaseTick;
 }
@@ -89,10 +89,10 @@ typedef struct
 {
     TaskHandle_t handle;
     TT_RunState state;
-    TT_TaskType type;
+    TT_TaskType xTaskType;
 
-    TickType_t start_tick; /* cached from cfg.start_us */
-    TickType_t end_tick;   /* cached from cfg.end_us   */
+    TickType_t start_tick; /* cached from cfg.ulStartUs */
+    TickType_t end_tick;   /* cached from cfg.ulEndUs   */
 
     uint32_t run_start_cycle;
     uint8_t run_timing_active;
@@ -322,7 +322,7 @@ static void tt_metrics_record_release_from_isr(uint16_t idx,
     tt.rt[idx].run_start_cycle = release_cycle;
     tt.rt[idx].run_timing_active = 1u;
 
-    if (tt.rt[idx].type == TT_HRT)
+    if (tt.rt[idx].xTaskType == TT_HRT)
     {
         TickType_t expected = tt.major_start_tick + tt.rt[idx].start_tick;
         TickType_t jitter = (now >= expected) ? (now - expected) : (expected - now);
@@ -339,7 +339,7 @@ static void tt_metrics_record_release_from_isr(uint16_t idx,
         }
         if (jitter > (TickType_t)TT_MAX_RELEASE_JITTER_TICKS)
         {
-            vTT_ErrorHook(TT_ERR_RT_RELEASE_JITTER, idx, now);
+            vTTErrorHook(TT_ERR_RT_RELEASE_JITTER, idx, now);
         }
     }
 }
@@ -400,7 +400,7 @@ static uint16_t tt_count_hrt_tasks(void)
 
     for (uint16_t i = 0u; i < tt.task_count; i++)
     {
-        if (tt.rt[i].type == TT_HRT)
+        if (tt.rt[i].xTaskType == TT_HRT)
         {
             count++;
         }
@@ -416,7 +416,7 @@ static BaseType_t tt_fail_cfg(TT_ErrorCode code, uint16_t task_id, TT_ErrorCode 
         *out_error = code;
     }
 
-    vTT_ErrorHook(code, task_id, xTaskGetTickCount());
+    vTTErrorHook(code, task_id, xTaskGetTickCount());
     return pdFAIL;
 }
 
@@ -460,7 +460,7 @@ static uint16_t tt_id_from_handle(TaskHandle_t h)
         if (tt.rt[i].handle == h)
             return i;
     }
-    vTT_ErrorHook(TT_ERR_INVALID_HANDLE, 0u, xTaskGetTickCount());
+    vTTErrorHook(TT_ERR_INVALID_HANDLE, 0u, xTaskGetTickCount());
     return 0;
 }
 
@@ -476,28 +476,28 @@ static inline void tt_srt_advance(void)
 }
 
 /* Scheduler-local sink: keep scheduler independent from print transport.
- * Override vTT_TraceEmit() to choose UART/SEGGER/file output policy. */
+ * Override vTTTraceEmit() to choose UART/SEGGER/file output policy. */
 static void prvTTTraceSink(const TT_TraceEvent *event, void *context)
 {
     (void)context;
-    vTT_TraceEmit(event);
+    vTTTraceEmit(event);
 }
 
-static void tt_worker_task(void *arg);
+static void tt_worker_task(void *pvParameters);
 static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx,
                                           uint8_t sf,
                                           BaseType_t *pxHigherPriorityTaskWoken);
-/* wrapper to create task statically using TT task type -> FreeRTOS priority mapping. */
-static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
+/* wrapper to create task statically using TT task xTaskType -> FreeRTOS priority mapping. */
+static TaskHandle_t xTTCreateTaskStatic(TaskFunction_t pxTaskCode,
                                          const char *const pcName,
                                          const uint32_t ulStackDepth,
                                          void *const pvParameters,
-                                         TT_TaskType type,
+                                         TT_TaskType xTaskType,
                                          StackType_t *const puxStackBuffer,
                                          StaticTask_t *const pxTaskBuffer)
 {
     UBaseType_t uxPriority;
-    if (type == TT_HRT){
+    if (xTaskType == TT_HRT){
         uxPriority = TT_HRT_PRIORITY;
     }
     else{
@@ -513,9 +513,9 @@ static TaskHandle_t xTT_CreateTaskStatic(TaskFunction_t pxTaskCode,
                              pxTaskBuffer);
 }
 
-static void tt_worker_task(void *arg)
+static void tt_worker_task(void *pvParameters)
 {
-    const uint16_t idx = *(const uint16_t *)arg;
+    const uint16_t idx = *(const uint16_t *)pvParameters;
 
     configASSERT(idx < TT_MAX_TASKS);
 
@@ -536,13 +536,13 @@ static void tt_worker_task(void *arg)
             continue;
         }
 
-        TT_TraceLog(TT_TRACE_TASK_START, idx, 0u);
-        tt.cfg[idx].entry(tt.cfg[idx].arg);
+        vTTTraceLog(TT_TRACE_TASK_START, idx, 0u);
+        tt.cfg[idx].pxTaskCode(tt.cfg[idx].pvParameters);
 
         /* Safety: if a task function returns without explicitly parking, do it here. */
         if ((tt.rt[idx].state == RT_RUNNING) || (tt.rt[idx].state == RT_KILLED))
         {
-            vTT_MarkDone(idx);
+            vTTMarkDone(idx);
         }
     }
 }
@@ -559,7 +559,7 @@ static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx, uint8_t sf, BaseType_t *
 
     if (tt.rt[idx].handle == NULL)
     {
-        vTT_ErrorHook(TT_ERR_INVALID_HANDLE, idx, xTaskGetTickCountFromISR());
+        vTTErrorHook(TT_ERR_INVALID_HANDLE, idx, xTaskGetTickCountFromISR());
         return pdFAIL;
     }
 
@@ -568,10 +568,10 @@ static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx, uint8_t sf, BaseType_t *
     tt_kill_clear(idx);
     tt_metrics_record_release_from_isr(idx, now, sf, release_cycle);
 
-    TT_TraceLogFromISR(TT_TRACE_TASK_RELEASED, idx, 0u);
+    vTTTraceLogFromISR(TT_TRACE_TASK_RELEASED, idx, 0u);
     if (tt.idle != 0u)
     {
-        TT_TraceLogFromISR(TT_TRACE_IDLE_END, 0u, 0u);
+        vTTTraceLogFromISR(TT_TRACE_IDLE_END, 0u, 0u);
         tt.idle = 0u;
     }
 
@@ -582,19 +582,19 @@ static BaseType_t prvTTReleaseTaskFromISR(uint16_t idx, uint8_t sf, BaseType_t *
 /* =========================
  * Public API used by tasks
  * ========================= */
-uint16_t vTT_GetMyId(void) { return tt_id_from_handle(xTaskGetCurrentTaskHandle()); }
+uint16_t usTTGetMyId(void) { return tt_id_from_handle(xTaskGetCurrentTaskHandle()); }
 
-uint8_t vTT_KillRequested(uint16_t id) { return tt_kill_is_set(id); }
+uint8_t ucTTKillRequested(uint16_t id) { return tt_kill_is_set(id); }
 
 /* Job completed: clear kill flag, mark DONE, emit completion event. */
-void vTT_MarkDone(uint16_t id)
+void vTTMarkDone(uint16_t id)
 {
     uint32_t end_cycle;
     uint8_t should_log_completed = 1u;
 
     if (id >= tt.task_count)
     {
-        vTT_ErrorHook(TT_ERR_INVALID_HANDLE, id, xTaskGetTickCount());
+        vTTErrorHook(TT_ERR_INVALID_HANDLE, id, xTaskGetTickCount());
         return;
     }
 
@@ -617,18 +617,18 @@ void vTT_MarkDone(uint16_t id)
 
     if (should_log_completed != 0u)
     {
-        TT_TraceLog(TT_TRACE_TASK_COMPLETED, id, 0u);
+        vTTTraceLog(TT_TRACE_TASK_COMPLETED, id, 0u);
     }
 }
 
 /* In persistent static mode this marks a job completion and returns to the
  * worker wrapper, which will block until the next release notification. */
-void vTT_MarkDoneAndPark(uint16_t id)
+void vTTMarkDoneAndPark(uint16_t id)
 {
-    vTT_MarkDone(id);
+    vTTMarkDone(id);
 }
 
-void vTT_MetricsDrain(void)
+void vTTMetricsDrain(void)
 {
 #if (TT_TRACE_MODE == TT_TRACE_MODE_PRINTF_DRAIN)
     TT_FrameMetrics frame;
@@ -657,7 +657,7 @@ void vTT_MetricsDrain(void)
         task_count = tt.task_count;
         for (uint16_t i = 0u; i < task_count; i++)
         {
-            task_types[i] = tt.rt[i].type;
+            task_types[i] = tt.rt[i].xTaskType;
         }
         tt_metrics_report_pending = 0u;
         report_ready = 1u;
@@ -758,7 +758,7 @@ void vTT_MetricsDrain(void)
 #endif
 }
 
-BaseType_t xTT_GetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary)
+BaseType_t xTTGetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary)
 {
     BaseType_t rc = pdFAIL;
 
@@ -778,7 +778,7 @@ BaseType_t xTT_GetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary)
     return rc;
 }
 
-void vTT_SetMetricsPrintEnabled(uint8_t ucEnable)
+void vTTSetMetricsPrintEnabled(uint8_t ucEnable)
 {
     taskENTER_CRITICAL();
     tt_metrics_print_enabled = (ucEnable != 0u) ? 1u : 0u;
@@ -789,7 +789,7 @@ void vTT_SetMetricsPrintEnabled(uint8_t ucEnable)
     taskEXIT_CRITICAL();
 }
 
-const char *pcTT_GetTaskName(uint16_t id)
+const char *pcTTGetTaskName(uint16_t id)
 {
     const char *name = "UNKNOWN";
 
@@ -797,9 +797,9 @@ const char *pcTT_GetTaskName(uint16_t id)
     if ((tt.configured != 0u) &&
         (tt.cfg != NULL) &&
         (id < tt.task_count) &&
-        (tt.cfg[id].task_name != NULL))
+        (tt.cfg[id].pcTaskName != NULL))
     {
-        name = tt.cfg[id].task_name;
+        name = tt.cfg[id].pcTaskName;
     }
     taskEXIT_CRITICAL();
 
@@ -811,7 +811,7 @@ const char *pcTT_GetTaskName(uint16_t id)
 /* =========================
  * Configure scheduler
  * ========================= */
-BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_ErrorCode *out_error)
+BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_ErrorCode *out_error)
 {
     TaskHandle_t saved_handles[TT_MAX_TASKS];
     uint8_t hrt_count_per_sf[TT_SUBFRAME_COUNT];
@@ -836,25 +836,25 @@ BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT
 
     for (uint16_t i = 0u; i < task_count; i++)
     {
-        if (cfg[i].type == TT_HRT)
+        if (cfg[i].xTaskType == TT_HRT)
         {
-            if (cfg[i].subframe_id >= TT_SUBFRAME_COUNT)
+            if (cfg[i].usSubframeId >= TT_SUBFRAME_COUNT)
             {
                 return tt_fail_cfg(TT_ERR_CFG_SUBFRAME_ID, i, out_error);
             }
 
-            if (cfg[i].end_us <= cfg[i].start_us)
+            if (cfg[i].ulEndUs <= cfg[i].ulStartUs)
             {
                 return tt_fail_cfg(TT_ERR_CFG_TIME_ORDER, i, out_error);
             }
 
-            if (cfg[i].end_us > TT_MAJOR_US)
+            if (cfg[i].ulEndUs > TT_MAJOR_US)
             {
                 return tt_fail_cfg(TT_ERR_CFG_TIME_BOUNDS, i, out_error);
             }
 
-            hrt_count_per_sf[cfg[i].subframe_id]++;
-            if (hrt_count_per_sf[cfg[i].subframe_id] > TT_MAX_HRT_PER_SUBFRAME)
+            hrt_count_per_sf[cfg[i].usSubframeId]++;
+            if (hrt_count_per_sf[cfg[i].usSubframeId] > TT_MAX_HRT_PER_SUBFRAME)
             {
                 return tt_fail_cfg(TT_ERR_CFG_TOO_MANY_HRT_IN_SUBFRAME, i, out_error);
             }
@@ -897,15 +897,15 @@ BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT
     for (uint16_t i = 0; i < task_count; i++)
     {
         tt.rt[i].state = RT_INACTIVE;
-        tt.rt[i].type = cfg[i].type;
+        tt.rt[i].xTaskType = cfg[i].xTaskType;
         tt.rt[i].run_timing_active = 0u;
 
-        tt.rt[i].start_tick = tt_us_to_ticks(cfg[i].start_us);
-        tt.rt[i].end_tick = tt_us_to_ticks(cfg[i].end_us);
+        tt.rt[i].start_tick = tt_us_to_ticks(cfg[i].ulStartUs);
+        tt.rt[i].end_tick = tt_us_to_ticks(cfg[i].ulEndUs);
 
-        if (cfg[i].type == TT_HRT)
+        if (cfg[i].xTaskType == TT_HRT)
         {
-            TT_SubframeHrtList *L = &tt.table.hrt[cfg[i].subframe_id];
+            TT_SubframeHrtList *L = &tt.table.hrt[cfg[i].usSubframeId];
             L->task_idx[L->count++] = (uint8_t)i;
         }
         else
@@ -946,19 +946,19 @@ BaseType_t xTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT
     return pdPASS;
 }
 
-void vTT_ConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
+void vTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
 {
-    (void)xTT_ConfigureScheduler(cfg, task_count, NULL);
+    (void)xTTConfigureScheduler(cfg, task_count, NULL);
 }
 
-/* vTT_Start initializes and starts the TT environment:
+/* vTTStart initializes and starts the TT environment:
  * it verifies configuration, ensures persistent static workers exist,
  * ensures the trace drain task exists, and resets per-frame cursors. */
-void vTT_Start(void)
+void vTTStart(void)
 {
     if (tt.configured == 0u)
     {
-        vTT_ErrorHook(TT_ERR_RT_NOT_CONFIGURED, 0u, xTaskGetTickCount());
+        vTTErrorHook(TT_ERR_RT_NOT_CONFIGURED, 0u, xTaskGetTickCount());
         return;
     }
 
@@ -977,18 +977,18 @@ void vTT_Start(void)
         {
             tt_task_ids[i] = i;
             tt.rt[i].handle =
-                xTT_CreateTaskStatic(tt_worker_task,
-                                     tt.cfg[i].task_name,
+                xTTCreateTaskStatic(tt_worker_task,
+                                     tt.cfg[i].pcTaskName,
                                      TT_TASK_STACK_WORDS,
                                      &tt_task_ids[i],
-                                     tt.rt[i].type,
+                                     tt.rt[i].xTaskType,
                                      tt_task_stacks[i],
                                      &tt_task_tcbs[i]);
             configASSERT(tt.rt[i].handle != NULL);
         }
 
-        /* Keep priorities aligned with configured task type across reconfigurations. */
-        if (tt.rt[i].type == TT_HRT)
+        /* Keep priorities aligned with configured task xTaskType across reconfigurations. */
+        if (tt.rt[i].xTaskType == TT_HRT)
         {
             vTaskPrioritySet(tt.rt[i].handle, TT_HRT_PRIORITY);
         }
@@ -998,18 +998,18 @@ void vTT_Start(void)
         }
     }
 
-    if (TT_TraceHasSink() == 0u)
+    if (ucTTTraceHasSink() == 0u)
     {
-        TT_TraceSetSink(prvTTTraceSink, NULL);
+        vTTTraceSetSink(prvTTTraceSink, NULL);
     }
 
     /* Create trace drain task once.
      * The scheduler writes events into an in-memory ring; this task drains
-     * the ring periodically and forwards records via vTT_TraceEmit(). */
+     * the ring periodically and forwards records via vTTTraceEmit(). */
     if (tt_trace_drain_handle == NULL)
     {
         tt_trace_drain_handle =
-            xTaskCreateStatic(vTT_TraceDrainTask, "TT_TRACE", TT_TRACE_DRAIN_TASK_STACK_WORDS,
+            xTaskCreateStatic(vTTTraceDrainTask, "TT_TRACE", TT_TRACE_DRAIN_TASK_STACK_WORDS,
                               NULL, TT_TRACE_DRAIN_PRIORITY, tt_trace_drain_stack,
                               &tt_trace_drain_tcb);
         configASSERT(tt_trace_drain_handle != NULL);
@@ -1033,7 +1033,9 @@ void vTT_Start(void)
         tt.cursor.next_hrt_pos[sf] = 0u;
     }
     tt.srt.srt_pos = 0u;
-    vTT_TraceResetBase(tt.major_start_tick);
+    /* First release happens on the first tick ISR after start, so offset
+     * display base by one tick to keep traces starting at 0. */
+    vTTTraceResetBase(tt.major_start_tick + 1u);
 }
 
 static inline void prvTTAccumulateSchedulerCyclesFromISR(TickType_t xNow, uint32_t ulSchedBeginCycle)
@@ -1051,7 +1053,7 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
         {
             /* Task already completed before frame edge; do not emit a false kill. */
             tt.running_task_idx = -1;
-            if (tt.rt[idx].type == TT_SRT)
+            if (tt.rt[idx].xTaskType == TT_SRT)
             {
                 tt_srt_advance();
             }
@@ -1061,9 +1063,9 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
             tt_metrics_record_runtime_stop(idx, tt_cycle_from_tick_isr(xNow));
             tt_kill_set(idx);
             tt.rt[idx].state = RT_KILLED;
-            TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, idx, TT_TERM_FRAME_BOUNDARY);
+            vTTTraceLogFromISR(TT_TRACE_FORCED_TERMINATION, idx, TT_TERM_FRAME_BOUNDARY);
 
-            if (tt.rt[idx].type == TT_SRT)
+            if (tt.rt[idx].xTaskType == TT_SRT)
             {
                 tt_srt_advance();
             }
@@ -1096,13 +1098,13 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
 
     if (tt.idle == 0u)
     {
-        TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
+        vTTTraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
         tt.idle = 1u;
     }
 
     if (tt_metrics_report_pending != 0u)
     {
-        TT_TraceLogFromISR(TT_TRACE_METRICS_MARKER, 0u, 0u);
+        vTTTraceLogFromISR(TT_TRACE_METRICS_MARKER, 0u, 0u);
     }
 
     return pdTRUE;
@@ -1117,7 +1119,7 @@ static void prvTTHandleRunningTaskStateFromISR(TickType_t xNow)
 
     uint16_t idx = (uint16_t)tt.running_task_idx;
 
-    if (tt.rt[idx].type == TT_HRT)
+    if (tt.rt[idx].xTaskType == TT_HRT)
     {
         TickType_t xEndAbs = tt.major_start_tick + tt.rt[idx].end_tick;
 
@@ -1126,9 +1128,9 @@ static void prvTTHandleRunningTaskStateFromISR(TickType_t xNow)
             tt_metrics_record_runtime_stop(idx, tt_cycle_from_tick_isr(xNow));
             tt_kill_set(idx);
             tt.rt[idx].state = RT_KILLED;
-            TT_TraceLogFromISR(TT_TRACE_DEADLINE_MISS, idx, (uint16_t)tt.rt[idx].end_tick);
-            TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, idx, TT_TERM_DEADLINE_MISS);
-            vTT_ErrorHook(TT_ERR_RT_DEADLINE_MISS, idx, xNow);
+            vTTTraceLogFromISR(TT_TRACE_DEADLINE_MISS, idx, (uint16_t)tt.rt[idx].end_tick);
+            vTTTraceLogFromISR(TT_TRACE_FORCED_TERMINATION, idx, TT_TERM_DEADLINE_MISS);
+            vTTErrorHook(TT_ERR_RT_DEADLINE_MISS, idx, xNow);
             tt.running_task_idx = -1;
             return;
         }
@@ -1137,7 +1139,7 @@ static void prvTTHandleRunningTaskStateFromISR(TickType_t xNow)
     if (tt.rt[idx].state == RT_DONE)
     {
         tt.running_task_idx = -1;
-        if (tt.rt[idx].type == TT_SRT)
+        if (tt.rt[idx].xTaskType == TT_SRT)
         {
             tt_srt_advance();
         }
@@ -1162,12 +1164,12 @@ static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow, uint32
     {
         uint16_t running_idx = (uint16_t)tt.running_task_idx;
 
-        if (tt.rt[running_idx].type == TT_SRT)
+        if (tt.rt[running_idx].xTaskType == TT_SRT)
         {
             tt_metrics_record_runtime_stop(running_idx, tt_cycle_from_tick_isr(xNow));
             tt_kill_set(running_idx);
             tt.rt[running_idx].state = RT_KILLED;
-            TT_TraceLogFromISR(TT_TRACE_FORCED_TERMINATION, running_idx, TT_TERM_PREEMPTED_BY_HRT);
+            vTTTraceLogFromISR(TT_TRACE_FORCED_TERMINATION, running_idx, TT_TERM_PREEMPTED_BY_HRT);
             tt.running_task_idx = -1;
             tt_srt_advance();
         }
@@ -1200,7 +1202,7 @@ static void prvTTTryDispatchSrtFromISR(uint8_t sf, TickType_t xNow)
     {
         if ((tt.running_task_idx < 0) && (tt.idle == 0u))
         {
-            TT_TraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
+            vTTTraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
             tt.idle = 1u;
         }
         return;
@@ -1226,7 +1228,7 @@ static void prvTTTryDispatchSrtFromISR(uint8_t sf, TickType_t xNow)
 /* =========================
  * Tick hook: scheduling core (ISR context)
  * ========================= */
-void vTT_TickHook(void)
+void vTTTickHook(void)
 {
     TickType_t xNow = xTaskGetTickCountFromISR();
     uint32_t ulSchedBeginCycle = tt_cycle_from_tick_isr(xNow);
@@ -1243,7 +1245,7 @@ void vTT_TickHook(void)
 
         if ((xMajorLen == 0u) || (xSubframeLen == 0u))
         {
-            vTT_ErrorHook(TT_ERR_CFG_TIME_BOUNDS, 0u, xNow);
+            vTTErrorHook(TT_ERR_CFG_TIME_BOUNDS, 0u, xNow);
             prvTTAccumulateSchedulerCyclesFromISR(xNow, ulSchedBeginCycle);
             return;
         }

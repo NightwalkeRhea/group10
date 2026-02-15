@@ -20,7 +20,7 @@
 extern const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ];
 extern const uint16_t usGeneratedTimelineTaskCount;
 
-/* Call once during init, before vTT_Start(). */
+/* Call once during init, before vTTStart(). */
 void vGeneratedConfigureScheduler( void );
 
 #endif /* TT_GENERATED_SCHEDULE_H */

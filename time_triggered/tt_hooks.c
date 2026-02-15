@@ -18,9 +18,9 @@
  *  FreeRTOS hook functions
  * ========================= */
 
-__attribute__((weak)) void vTT_ErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick)
+__attribute__((weak)) void vTTErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick)
 {
-    TT_RaiseErrorFromISR(code, task_id, tick, 0u);
+    vTTRaiseErrorFromISR(code, task_id, tick, 0u);
 }
 
 static const char *prvTraceEventName(TT_TraceEventType event)
@@ -76,7 +76,7 @@ static TickType_t prvTraceDisplayTick(TickType_t tick)
     return (tick - xTraceBaseTick);
 }
 
-void vTT_TraceResetBase(TickType_t xBaseTick)
+void vTTTraceResetBase(TickType_t xBaseTick)
 {
     taskENTER_CRITICAL();
     xTraceBaseTick = xBaseTick;
@@ -86,7 +86,7 @@ void vTT_TraceResetBase(TickType_t xBaseTick)
 
 /* Optional trace export hook.
  * Called by the trace drain task to emit a human-readable log line. */
-void vTT_TraceEmit(const TT_TraceEvent *event)
+void vTTTraceEmit(const TT_TraceEvent *event)
 {
 #if ( TT_TRACE_MODE == TT_TRACE_MODE_PRINTF_DRAIN )
     TT_TraceEventType type;
@@ -100,7 +100,7 @@ void vTT_TraceEmit(const TT_TraceEvent *event)
     type = (TT_TraceEventType)event->event;
     task_name = ((type == TT_TRACE_IDLE_START) || (type == TT_TRACE_IDLE_END)) ?
                 "IDLE" :
-                pcTT_GetTaskName(event->task_id);
+                pcTTGetTaskName(event->task_id);
 
     if (type == TT_TRACE_FORCED_TERMINATION)
     {

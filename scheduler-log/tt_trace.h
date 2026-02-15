@@ -56,16 +56,16 @@ typedef struct
     uint16_t info;
 } TT_TraceEvent;
 
-void TT_TraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info);
-void TT_TraceLogFromISR(TT_TraceEventType event, uint16_t task_id, uint16_t info);
+void vTTTraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info);
+void vTTTraceLogFromISR(TT_TraceEventType event, uint16_t task_id, uint16_t info);
 
-uint8_t TT_TraceGet(TT_TraceEvent *out_event);
-void TT_TraceClear(void);
+uint8_t ucTTTraceGet(TT_TraceEvent *out_event);
+void vTTTraceClear(void);
 
 /* Optional sink callback and low-priority drain task API. */
 typedef void (*TT_TraceSinkFn)(const TT_TraceEvent *event, void *context);
-void TT_TraceSetSink(TT_TraceSinkFn sink_fn, void *context);
-uint8_t TT_TraceHasSink(void);
-void vTT_TraceDrainTask(void *arg);
+void vTTTraceSetSink(TT_TraceSinkFn sink_fn, void *context);
+uint8_t ucTTTraceHasSink(void);
+void vTTTraceDrainTask(void *arg);
 
 #endif /* TT_TRACE_H */
