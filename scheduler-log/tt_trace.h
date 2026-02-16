@@ -1,12 +1,29 @@
 /*
- * FreeRTOS V202212.00
- * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Precise Timeline Scheduler for FreeRTOS
+ * Operating Systems for Embedded Systems
+ * Politecnico di Torino
+ *
+ * Copyright (C) 2026 Group 10
  *
  * SPDX-License-Identifier: MIT
  *
- * https://www.FreeRTOS.org
- * https://github.com/FreeRTOS
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
  *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
 
 #ifndef TT_TRACE_H
@@ -17,9 +34,7 @@
 #include "tt_config.h"
 #include <stdint.h>
 
-/* Two trace output modes:
- * BUFFER_ONLY: keep events in ring buffer, no formatted printing.
- * PRINTF_DRAIN: drain and format events for QEMU/test visibility. */
+/* Trace output mode constants. */
 #define TT_TRACE_MODE_BUFFER_ONLY  ( 0u )
 #define TT_TRACE_MODE_PRINTF_DRAIN ( 1u )
 
@@ -56,13 +71,15 @@ typedef struct
     uint16_t info;
 } TT_TraceEvent;
 
+/* Log events from task and ISR context. */
 void vTTTraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info);
 void vTTTraceLogFromISR(TT_TraceEventType event, uint16_t task_id, uint16_t info);
 
+/* Ring-buffer access helpers. */
 uint8_t ucTTTraceGet(TT_TraceEvent *out_event);
 void vTTTraceClear(void);
 
-/* Optional sink callback and low-priority drain task API. */
+/* Optional sink callback and drain task API. */
 typedef void (*TT_TraceSinkFn)(const TT_TraceEvent *event, void *context);
 void vTTTraceSetSink(TT_TraceSinkFn sink_fn, void *context);
 uint8_t ucTTTraceHasSink(void);

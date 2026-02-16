@@ -34,3 +34,5 @@ core.*
 *.err
 tests/tt_tests
 
+# QEMU/build runtime artifacts
+App/output/

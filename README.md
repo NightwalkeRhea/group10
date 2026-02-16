@@ -1,8 +1,5 @@
 # scheduler-FreeRTOS
- This project aims to develop a precise, timeline-based scheduler that replaces the standard priority-based FreeRTOS scheduler. 
-
-# Note
-Guys to avoid having conflicts in the sources (maybe you want to remove something later) please either create a new branch and commit/push your work there, or fork it and we can merge them frequently. 
+This project implements a deterministic, timeline-based scheduler on top of FreeRTOS for Cortex-M3 QEMU.
 
 ## Current Implementation (Cortex-M3 QEMU)
 
@@ -11,35 +8,122 @@ Guys to avoid having conflicts in the sources (maybe you want to remove somethin
 - Runtime entry:
   - tests run first from `App/main_blinky.c`
   - generated timeline is configured with `vGeneratedConfigureScheduler()`
-  - timeline runtime starts with `vTT_Start()`
+  - timeline runtime starts with `vTTStart()`
 - Tick hook integration:
   - `vApplicationTickHook()` in `FreeRTOS/FreeRTOS/Demo/CORTEX_MPS2_QEMU_IAR_GCC/main.c`
-  - forwards to `vTT_TickHook()`
+  - forwards to `vTTTickHook()`
 
-## Build and Test Commands
+## Build and Test
 
 ```bash
 # Main target-side regression run (mailbox + TT scheduler tests)
 make -C App test-qemu
 
-# Test entrypoint used by tests/
+# Wrapper test entrypoint
 make -C tests
 
-# Regenerate schedule from JSON input
+# Run with trace print path disabled
+make -C App test-qemu TRACE_MODE=0
+
+# Optional: extend timeout when debugging
+make -C App test-qemu TEST_TIMEOUT=10
+```
+
+Trace output behavior:
+
+- `TRACE_MODE=1` (default): prints formatted TT runtime logs and metrics (`[TT_FRAME_METRIC]`, `[TT_TASK_METRIC]`, `[TT_REQ]`).
+- `TRACE_MODE=0`: keeps tests running, but disables formatted TT trace/metrics printing.
+
+### What `test-qemu` runs
+
+`make -C App test-qemu`:
+
+1. Builds `App/output/RTOSDemo.out`
+2. Runs QEMU and captures UART output in `App/output/qemu_test.log`
+3. Executes `iTimelineCommRunTests()` and `iTTSchedulerRunTests()` from `App/main_blinky.c`
+4. Passes only if log contains:
+   - `ALL TESTS: PASS`
+   - `TT SCHED TESTS: PASS`
+
+Current mailbox test labels in `qemu_test.log`:
+
+- `MailboxBasic`
+- `MailboxUnstableRead`
+- `EventBits`
+- `MailboxOverwrite`
+- `MailboxMultipleReaders`
+- `MailboxStressLoop`
+- `MailboxChecksumTornRead`
+- `MailboxTwoReadersRates`
+
+Current scheduler test labels in `qemu_test.log`:
+
+- `TTSchedCfgNull`
+- `TTSchedCfgCount`
+- `TTSchedCfgTimeOrder`
+- `TTSchedCfgSubframe`
+- `TTSchedCfgTooManyHrt`
+- `TTSchedCfgOverlap`
+- `TTSchedNominalRun`
+- `TTSchedDeadlineMiss`
+- `TTSchedMinimalGap`
+- `TTSchedSrtPreempt` (includes preemption + no-overlap assertion)
+- `TTSchedFrameRepeat`
+- `TTSchedJitter`
+- `TTSchedCpuOverhead8`
+
+## Timeline Schedules (JSON Examples)
+
+Generate schedule artifacts from JSON:
+
+```bash
+# Default example (schedule_example)
 bash App/config_framework/run_framework.sh
 
-# Rebuild + rerun after generation
+# List available examples
+bash App/config_framework/run_framework.sh --list
+
+# Run specific examples by name
+bash App/config_framework/run_framework.sh schedule_example
+bash App/config_framework/run_framework.sh valid_normal_alt
+bash App/config_framework/run_framework.sh valid_dense_alt
+bash App/config_framework/run_framework.sh valid_minimal
+bash App/config_framework/run_framework.sh valid_jitter_edge
+bash App/config_framework/run_framework.sh invalid_overlap
+
+# Run with full JSON path
+bash App/config_framework/run_framework.sh App/config_framework/examples/schedule_example.json
+```
+
+Then run tests with the generated schedule:
+
+```bash
 make -C App test-qemu
 ```
 
-## Trace Modes
+Notes:
 
-- `TRACE_MODE=1` (default): ring buffer + drain task + human-readable output
-- `TRACE_MODE=0`: ring buffer only (no formatted trace print path)
+- `test-qemu` does not parse JSON directly; it runs what is currently generated in `App/generated/tt_generated_schedule.c`.
+- `invalid_overlap` is an intentionally failing validation case and should exit with code `1`.
 
-```bash
-make -C App test-qemu TRACE_MODE=0
-```
+## Generated Artifacts
+
+- Schedule source/header:
+  - `App/generated/tt_generated_schedule.c`
+  - `App/generated/tt_generated_schedule.h`
+- Generation report:
+  - `App/generated/tt_generated_report.txt`
+  - `App/generated/tt_generated_timeline.csv`
+- Linker map file:
+  - `App/output/RTOSDemo.map` (generated during build)
+
+## Project Map
+
+See `MAP.md` for:
+
+- component/file map
+- command map
+- test and schedule workflow map
 
 ## Runtime Safety Rules
 
@@ -298,11 +382,11 @@ A high-level configuration tool (e.g., Python script) may be implemented to:
 
 ---
 
-# 🛠️ Development Tools & License
+# Licensing
 
-- GitLab usage is mandatory
-- Each group member will receive credentials
-- All files must follow the FreeRTOS license schema
+- Project-owned code in this repository is licensed under MIT (`LICENSE`).
+- Third-party code under `FreeRTOS/` and bundled dependencies keeps its original upstream licensing.
+- See `THIRD_PARTY_LICENSES.md` for scope and attribution notes.
 
 ---
 

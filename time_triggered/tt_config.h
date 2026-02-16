@@ -14,6 +14,7 @@
 
 #include "FreeRTOS.h"
 
+
 /* =========================
  *  Time-triggered scheduler
  *  Compile-time parameters
@@ -25,15 +26,15 @@
 /* Number of subframes inside the major frame */
 #define TT_SUBFRAME_COUNT (5u)
 
-/* Derived (must divide evenly) */
+/* Derived subframe duration (major frame must divide evenly). */
 #define TT_SUBFRAME_US (TT_MAJOR_US / TT_SUBFRAME_COUNT)
 
-/* Static limits (deterministic memory) */
+/* Static limits (deterministic memory footprints). */
 #define TT_MAX_TASKS (32u)
 #define TT_MAX_HRT_PER_SUBFRAME (8u)
 #define TT_MAX_SRT (16u)
 
-/* Trace buffer length (events) */
+/* Trace ring capacity in events. */
 #define TT_TRACE_LEN (256u)
 
 /* =========================
@@ -48,7 +49,7 @@
  *  Priorities
  * ========================= */
 
-/* HRT must stay above SRT, but below dispatcher to allow atomic launch setup. */
+/* HRT runs above SRT, but below cleanup/dispatcher helpers. */
 #define TT_HRT_PRIORITY (configMAX_PRIORITIES - 2u)
 
 /* SRT tasks must always be preemptible by HRT */
@@ -66,7 +67,7 @@
 #define TT_CPU_OVERHEAD_MAX_PCT (10u)
 #define TT_CPU_OVERHEAD_TASK_LIMIT (8u)
 
-/* Emit one metrics report every N major frames. */
+/* Emit one metrics report every N major frames (1 => every frame). */
 #define TT_METRICS_REPORT_EVERY_FRAMES (1u)
 
 /* Avoid perturbing tiny scheduler self-tests; runtime schedule still reports. */

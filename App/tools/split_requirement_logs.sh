@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# FreeRTOS V202212.00
+# Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT
+
 # Split mixed QEMU test output into per-requirement log files.
 set -euo pipefail
 

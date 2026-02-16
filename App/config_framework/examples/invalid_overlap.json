@@ -1,0 +1,75 @@
+{
+  "tick_hz": 1000,
+  "major_frame_us": 50000,
+  "subframe_count": 5,
+  "tasks": [
+    {
+      "name": "T1_InputScan",
+      "entry": "vTask1_InputScan",
+      "type": "HRT",
+      "subframe_id": 0,
+      "start_us": 0,
+      "end_us": 6000,
+      "wcet_us": 1800
+    },
+    {
+      "name": "T2_Debounce",
+      "entry": "vTask2_Debounce",
+      "type": "HRT",
+      "subframe_id": 0,
+      "start_us": 5000,
+      "end_us": 10000,
+      "wcet_us": 1700
+    },
+    {
+      "name": "T3_LocalProc",
+      "entry": "vTask3_LocalProcessing",
+      "type": "HRT",
+      "subframe_id": 1,
+      "start_us": 10000,
+      "end_us": 15000,
+      "wcet_us": 2500
+    },
+    {
+      "name": "T4_CanRx",
+      "entry": "vTask4_CANRX",
+      "type": "HRT",
+      "subframe_id": 1,
+      "start_us": 17000,
+      "end_us": 20000,
+      "wcet_us": 2800
+    },
+    {
+      "name": "T5_BodyLogic",
+      "entry": "vTask5_BodyLogic",
+      "type": "HRT",
+      "subframe_id": 2,
+      "start_us": 20000,
+      "end_us": 26000,
+      "wcet_us": 3800
+    },
+    {
+      "name": "T6_Output",
+      "entry": "vTask6_Output",
+      "type": "HRT",
+      "subframe_id": 2,
+      "start_us": 26000,
+      "end_us": 30000,
+      "wcet_us": 3200
+    },
+    {
+      "name": "T7_Diagnostics",
+      "entry": "vTask7_Diagnostics",
+      "type": "SRT",
+      "order": 0,
+      "wcet_us": 2500
+    },
+    {
+      "name": "T8_Logging",
+      "entry": "vTask8_Logging",
+      "type": "SRT",
+      "order": 1,
+      "wcet_us": 2500
+    }
+  ]
+}

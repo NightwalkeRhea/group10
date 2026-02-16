@@ -1,12 +1,29 @@
 /*
- * FreeRTOS V202212.00
- * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Precise Timeline Scheduler for FreeRTOS
+ * Operating Systems for Embedded Systems
+ * Politecnico di Torino
+ *
+ * Copyright (C) 2026 Group 10
  *
  * SPDX-License-Identifier: MIT
  *
- * https://www.FreeRTOS.org
- * https://github.com/FreeRTOS
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
  *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
 
 #include <stdio.h>
@@ -694,62 +711,6 @@ static int prvTestSrtPreemptionByHrt( void )
         return 1;
     }
 
-    return 0;
-}
-
-static int prvTestNoOverlapDuringSrtKillPreempt( void )
-{
-    TT_ErrorCode xErr = TT_ERR_NONE;
-    const TT_TaskCfg xCfg[] =
-    {
-        {
-            .pcTaskName = "SRT_SPIN2",
-            .pxTaskCode = prvSrtSpinTask,
-            .pvParameters = NULL,
-            .xTaskType = TT_SRT,
-            .usSubframeId = 0U,
-            .ulStartUs = 0U,
-            .ulEndUs = 0U
-        },
-        {
-            .pcTaskName = "HRT_PREEMPT2",
-            .pxTaskCode = prvHrtPreemptTask,
-            .pvParameters = NULL,
-            .xTaskType = TT_HRT,
-            .usSubframeId = 0U,
-            .ulStartUs = 2000U,
-            .ulEndUs = 8000U
-        }
-    };
-
-    ulSrtStarts = 0U;
-    ulHrtPreemptRuns = 0U;
-    vTTErrorClear();
-    vTTTraceClear();
-    prvResetTraceProbes();
-    vTTTraceSetSink( prvTraceSink, NULL );
-    if( xTTConfigureScheduler( xCfg, 2U, &xErr ) != pdPASS )
-    {
-        return 1;
-    }
-
-    vTTStart();
-
-    if( prvWaitUntil( &ulSrtStarts, 1U, pdMS_TO_TICKS( 300U ) ) == pdFALSE )
-    {
-        return 1;
-    }
-
-    if( prvWaitUntil( &ulHrtPreemptRuns, 1U, pdMS_TO_TICKS( 400U ) ) == pdFALSE )
-    {
-        return 1;
-    }
-
-    if( prvWaitUntil( &ulSawForcedTerminationPreempt, 1U, pdMS_TO_TICKS( 400U ) ) == pdFALSE )
-    {
-        return 1;
-    }
-
     if( ulTraceOverlapViolations != 0U )
     {
         return 1;
@@ -990,9 +951,6 @@ int iTTSchedulerRunTests( void )
     if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedSrtPreempt", prvTestSrtPreemptionByHrt );
-    if( iRc != 0 ) { goto done; }
-
-    iRc = prvRunOne( "TTSchedNoOverlap", prvTestNoOverlapDuringSrtKillPreempt );
     if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedFrameRepeat", prvTestFrameRolloverRepeatability );

@@ -8,10 +8,14 @@
             "cwd": "${workspaceFolder}/App",
             "executable": "${workspaceFolder}/App/output/RTOSDemo.out",
             "servertype": "external",
+            // Alternative (if using gdb-multiarch instead of arm-none-eabi-gdb):
+            // "gdbTarget": "127.0.0.1:1234",
+            // "gdbPath": "/usr/bin/gdb-multiarch",
             "gdbTarget": "127.0.0.1:1234",
-            "gdbPath": "/usr/bin/gdb-multiarch",
+            "gdbPath": "arm-none-eabi-gdb",
             "device": "Cortex-M3",
-            "runToEntryPoint": "main"        },
+            "runToEntryPoint": "main"
+        },
         {
             "name": "QEMU Cortex-M3 (start + attach :1234)",
             "type": "cppdbg",
@@ -19,8 +23,11 @@
             "program": "${workspaceFolder}/App/output/RTOSDemo.out",
             "cwd": "${workspaceFolder}/App",
             "MIMode": "gdb",
+            // Alternative (if using gdb-multiarch instead of arm-none-eabi-gdb):
+            // "miDebuggerPath": "/usr/bin/gdb-multiarch",
+            // "miDebuggerServerAddress": "127.0.0.1:1234",
             "miDebuggerPath": "arm-none-eabi-gdb",
-            "miDebuggerServerAddress": "localhost:1234",
+            "miDebuggerServerAddress": "127.0.0.1:1234",
             "stopAtEntry": true,
             "externalConsole": false,
             "preLaunchTask": "qemu-gdb-server",
@@ -45,8 +52,11 @@
             "program": "${workspaceFolder}/App/output/RTOSDemo.out",
             "cwd": "${workspaceFolder}/App",
             "MIMode": "gdb",
+            // Alternative (if using gdb-multiarch instead of arm-none-eabi-gdb):
+            // "miDebuggerPath": "/usr/bin/gdb-multiarch",
+            // "miDebuggerServerAddress": "127.0.0.1:1234",
             "miDebuggerPath": "arm-none-eabi-gdb",
-            "miDebuggerServerAddress": "localhost:1234",
+            "miDebuggerServerAddress": "127.0.0.1:1234",
             "stopAtEntry": true,
             "externalConsole": false,
             "setupCommands": [

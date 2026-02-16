@@ -1,12 +1,29 @@
 /*
- * FreeRTOS V202212.00
- * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Precise Timeline Scheduler for FreeRTOS
+ * Operating Systems for Embedded Systems
+ * Politecnico di Torino
+ *
+ * Copyright (C) 2026 Group 10
  *
  * SPDX-License-Identifier: MIT
  *
- * https://www.FreeRTOS.org
- * https://github.com/FreeRTOS
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
  *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
 
 #include "tt_trace.h"
@@ -19,31 +36,34 @@ __attribute__((weak)) void vTTMetricsDrain(void)
 static TT_TraceEvent tt_trace_buf[TT_TRACE_LEN];
 static volatile uint16_t tt_trace_head = 0;
 static volatile uint16_t tt_trace_tail = 0;
-static TT_TraceSinkFn tt_sink = NULL;   //  trace-sink callback pointer
+/* Optional trace sink called by the drain task. */
+static TT_TraceSinkFn tt_sink = NULL;
 static void *tt_sink_ctx = NULL;
 
 #ifndef TT_TRACE_DRAIN_PERIOD_TICKS
-    /* To specify how often we want to drain */
-    #define TT_TRACE_DRAIN_PERIOD_TICKS    ( 5u ) 
+    /* Drain period (ticks) when no event is immediately available. */
+    #define TT_TRACE_DRAIN_PERIOD_TICKS    ( 5u )
 #endif
 
-/* helper that returns the next trace index */
+/* Return next ring-buffer index with wrap-around. */
 static inline uint16_t tt_trace_next(uint16_t v)
 {
     return (uint16_t)((v + 1u) % TT_TRACE_LEN);
 }
 
+/* Push one event; on overflow the oldest element is discarded. */
 static void tt_trace_push(TT_TraceEvent ev)
 {
     uint16_t next = tt_trace_next(tt_trace_head);
     if (next == tt_trace_tail)
     {
-        tt_trace_tail = tt_trace_next(tt_trace_tail); // drop oldest
+        tt_trace_tail = tt_trace_next(tt_trace_tail);
     }
     tt_trace_buf[tt_trace_head] = ev;
     tt_trace_head = next;
 }
-/* Fast event capture in ring buffer */
+
+/* Log one trace event from task context. */
 void vTTTraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info)
 {
     TT_TraceEvent ev;
@@ -57,6 +77,7 @@ void vTTTraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info)
     taskEXIT_CRITICAL();
 }
 
+/* Log one trace event from ISR context. */
 void vTTTraceLogFromISR(TT_TraceEventType event, uint16_t task_id, uint16_t info)
 {
     TT_TraceEvent ev;
@@ -70,6 +91,7 @@ void vTTTraceLogFromISR(TT_TraceEventType event, uint16_t task_id, uint16_t info
     taskEXIT_CRITICAL_FROM_ISR(saved);
 }
 
+/* Pop one event from the ring buffer. Returns 1 on success, 0 if empty. */
 uint8_t ucTTTraceGet(TT_TraceEvent *out_event)
 {
     if (out_event == NULL)
@@ -90,6 +112,7 @@ uint8_t ucTTTraceGet(TT_TraceEvent *out_event)
     return 1u;
 }
 
+/* Remove all pending trace events. */
 void vTTTraceClear(void)
 {
     taskENTER_CRITICAL();
@@ -107,9 +130,7 @@ void vTTTraceSetSink(TT_TraceSinkFn sink_fn, void *context)
     taskEXIT_CRITICAL();
 }
 
-/* Returns a uint8_t that is 1 if the global tt_sink pointer is non-NULL and 0 otherwise. 
- * The check is performed inside a critical section (taskENTER_CRITICAL/taskEXIT_CRITICAL)
- * as part of the sink-introspection API for safe default sink behavior. */
+/* Return 1 if a sink is configured, 0 otherwise. */
 uint8_t ucTTTraceHasSink(void)
 {
     uint8_t has_sink;
@@ -121,7 +142,7 @@ uint8_t ucTTTraceHasSink(void)
     return has_sink;
 }
 
-/* Low-priority drain task that forwards records to the configured sink. */
+/* Drain task: forwards events to sink and keeps metrics draining active. */
 void vTTTraceDrainTask(void *arg)
 {
     (void)arg;
@@ -150,10 +171,3 @@ void vTTTraceDrainTask(void *arg)
         }
     }
 }
-
-
-/* NOTE FOR THE TEAMMATES: 
-Keep printf() for QEMU/testing only.
-For deterministic runs, 
-use a compile-time switch and emit compact binary records (or very small fixed-format text) instead of full printf.
-*/

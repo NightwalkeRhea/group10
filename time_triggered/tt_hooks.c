@@ -14,15 +14,23 @@
 
 #include <stdio.h>
 
-/* =========================
- *  FreeRTOS hook functions
- * ========================= */
+/* Scheduler hook helpers:
+ * - default error hook forwarding
+ * - trace event-to-string formatting
+ * - default printable trace sink */
 
+/* =========================
+ *  FreeRTOS error hook
+ * ========================= */
+/* Weak default error hook used by the scheduler.
+ * Current behavior: store the error in the shared error module.
+ * Can be overridden by the application to add custom handling. */
 __attribute__((weak)) void vTTErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick)
 {
     vTTRaiseErrorFromISR(code, task_id, tick, 0u);
 }
 
+/* Map a trace event enum to a compact printable name. */
 static const char *prvTraceEventName(TT_TraceEventType event)
 {
     switch (event)
@@ -46,6 +54,7 @@ static const char *prvTraceEventName(TT_TraceEventType event)
     }
 }
 
+/* Map forced-termination reason code to printable text. */
 static const char *prvTerminationReasonName(uint16_t reason)
 {
     switch ((TT_TerminationReason)reason)
@@ -65,6 +74,8 @@ static const char *prvTerminationReasonName(uint16_t reason)
 static TickType_t xTraceBaseTick = 0u;
 static uint8_t ucTraceBaseSet = 0u;
 
+/* Convert absolute tick to display-relative tick.
+ * First call lazily sets the base tick. */
 static TickType_t prvTraceDisplayTick(TickType_t tick)
 {
     if (ucTraceBaseSet == 0u)
@@ -76,6 +87,8 @@ static TickType_t prvTraceDisplayTick(TickType_t tick)
     return (tick - xTraceBaseTick);
 }
 
+/* Set/refresh the trace display base tick.
+ * Used to keep output easy to read around runtime transitions. */
 void vTTTraceResetBase(TickType_t xBaseTick)
 {
     taskENTER_CRITICAL();
@@ -85,7 +98,8 @@ void vTTTraceResetBase(TickType_t xBaseTick)
 }
 
 /* Optional trace export hook.
- * Called by the trace drain task to emit a human-readable log line. */
+ * Called by the trace drain task to emit a human-readable log line.
+ * In print mode it emits one line per event; otherwise it is a no-op. */
 void vTTTraceEmit(const TT_TraceEvent *event)
 {
 #if ( TT_TRACE_MODE == TT_TRACE_MODE_PRINTF_DRAIN )

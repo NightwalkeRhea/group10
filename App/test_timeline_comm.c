@@ -1,12 +1,29 @@
 /*
- * FreeRTOS V202212.00
- * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Precise Timeline Scheduler for FreeRTOS
+ * Operating Systems for Embedded Systems
+ * Politecnico di Torino
+ *
+ * Copyright (C) 2026 Group 10
  *
  * SPDX-License-Identifier: MIT
  *
- * https://www.FreeRTOS.org
- * https://github.com/FreeRTOS
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
  *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
 
 #include <stdio.h>
@@ -37,7 +54,6 @@ typedef struct
 static int prvTestMailboxOverwriteBehavior(void);
 static int prvTestMailboxMultipleReaders( void );
 static int prvTestMailboxStressLoop( void );
-static int prvTestMailboxWriterStopsReaderSeesFinal( void );
 static void prvChecksumWriterTask(void *pv);
 static void prvChecksumReaderTask(void *pv);
 static int prvTestMailboxChecksumTornRead( void );
@@ -62,6 +78,31 @@ static int prvTestMailboxBasic( void )
     /* ReadIfUpdated should succeed once, then fail until next write. */
     configASSERT( xTimelineMailboxReadIfUpdated( &xMbx, &xOut, &ulLast ) == pdTRUE );
     configASSERT( xTimelineMailboxReadIfUpdated( &xMbx, &xOut, &ulLast ) == pdFALSE );
+
+    /* Liveness: after a final write, bounded polling should observe it. */
+    {
+        const uint32_t ulFinal = 12345U;
+        Pair_t xFinal;
+        BaseType_t xOk = pdFALSE;
+
+        xFinal.a = ulFinal;
+        xFinal.b = ulFinal ^ 0xDEADBEEFU;
+        ( void ) xTimelineMailboxWrite( &xMbx, &xFinal );
+
+        for( int i = 0; i < 10; i++ )
+        {
+            if( xTimelineMailboxRead( &xMbx, &xOut ) == pdTRUE )
+            {
+                xOk = pdTRUE;
+                break;
+            }
+            vTaskDelay( 1U );
+        }
+
+        configASSERT( xOk == pdTRUE );
+        configASSERT( xOut.a == xFinal.a );
+        configASSERT( xOut.b == xFinal.b );
+    }
 
     return 0;
 }
@@ -394,41 +435,6 @@ static int prvTestMailboxTwoReadersDifferentRates( void )
     return 0;
 }
 
-/* (C) Writer stops -> reader must eventually see the last value (liveness property) */
-static int prvTestMailboxWriterStopsReaderSeesFinal( void )
-{
-    TimelineMailbox_t mbx;
-    Pair_t storage;
-    vTimelineMailboxInit( &mbx, &storage, sizeof( Pair_t ) );
-
-    const uint32_t FINAL = 12345U;
-    Pair_t p;
-    p.a = FINAL;
-    p.b = FINAL ^ 0xDEADBEEFU;
-
-    ( void ) xTimelineMailboxWrite( &mbx, &p );
-
-    /* Reader with bounded retries should get it */
-    Pair_t out;
-    BaseType_t ok = pdFALSE;
-
-    for( int i = 0; i < 10; i++ )
-    {
-        if( xTimelineMailboxRead( &mbx, &out ) == pdTRUE )
-        {
-            ok = pdTRUE;
-            break;
-        }
-        vTaskDelay( 1U );
-    }
-
-    configASSERT( ok == pdTRUE );
-    configASSERT( out.a == p.a );
-    configASSERT( out.b == p.b );
-
-    return 0;
-}
-
 int iTimelineCommRunTests( void )
 {
     int rc;
@@ -464,10 +470,6 @@ int iTimelineCommRunTests( void )
     rc = prvTestMailboxTwoReadersDifferentRates();
     if( rc != 0 ) { printf("MailboxTwoReadersRates: FAIL\n"); return rc; }
     printf("MailboxTwoReadersRates: PASS\n");
-
-    rc = prvTestMailboxWriterStopsReaderSeesFinal();
-    if( rc != 0 ) { printf("MailboxLivenessFinal: FAIL\n"); return rc; }
-    printf("MailboxLivenessFinal: PASS\n");
 
     printf("ALL TESTS: PASS\n");
     return 0;

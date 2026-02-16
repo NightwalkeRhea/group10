@@ -24,5 +24,5 @@ Checks
 Integration notes
 - App/generated/tt_generated_schedule.c is expected to be part of App/Makefile SOURCE_FILES.
 - Ensure each generated task entry symbol exists in App/ or time_triggered/ sources.
-- Call vGeneratedConfigureScheduler() before vTT_Start().
+- Call vGeneratedConfigureScheduler() before vTTStart().
 - Keep TT_GENERATED_* timing constants aligned with time_triggered/tt_config.h.

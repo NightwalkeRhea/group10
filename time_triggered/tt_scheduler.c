@@ -1,12 +1,29 @@
 /*
- * FreeRTOS V202212.00
- * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Precise Timeline Scheduler for FreeRTOS
+ * Operating Systems for Embedded Systems
+ * Politecnico di Torino
+ *
+ * Copyright (C) 2026 Group 10
  *
  * SPDX-License-Identifier: MIT
  *
- * https://www.FreeRTOS.org
- * https://github.com/FreeRTOS
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
  *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
 
 #include "tt_scheduler.h"
@@ -46,7 +63,7 @@
  */
 
 /* =========================
- *  Trace hooks (keep your module if you have it)
+ *  Trace hooks 
  * ========================= */
 /* Default trace logging hook (task context).
  * Purpose: record scheduler events outside ISRs.
@@ -126,7 +143,6 @@ typedef enum
     RT_RUNNING,
     /* Task finished and called vTTMarkDone(). */
     RT_DONE,
-    // TODO: add a ready state?
     /* Task exceeded its window or was preempted and forced to stop. */
     RT_KILLED
 } TT_RunState;
@@ -295,7 +311,7 @@ static uint32_t tt_cycles_to_us(uint32_t cycles)
 
 /* Compute (part/whole) as percentage scaled by 100.
  * Inputs: part and whole.
- * Returns: percent * 100 (e.g., 12.34% -> 1234). */
+ * Returns: percent * 100 . */
 static uint32_t tt_percent_x100(uint32_t part, uint32_t whole)
 {
     /* Return percentage scaled by 100 (e.g., 12.34% => 1234). */
@@ -969,7 +985,7 @@ const char *pcTTGetTaskName(uint16_t id)
  * - Validates each task (timing bounds, subframe id, max counts).
  * - Builds per-subframe HRT lists and the SRT round-robin ring.
  * - Converts microsecond windows to ticks and checks for overlaps.
- * Why it matters: guarantees a deterministic timeline before start. */
+ * Goal: guarantee a deterministic timeline before start. */
 BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count,
                                  TT_ErrorCode *out_error)
 {
@@ -1126,7 +1142,7 @@ void vTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count)
  * - Creates persistent worker tasks (one per TT task) if missing.
  * - Ensures the trace drain task exists.
  * - Resets runtime metrics and frame cursors.
- * Why it matters: after this call, the tick hook can dispatch tasks. */
+ * Goal: the tick hook can dispatch tasks after this call. */
 void vTTStart(void)
 {
     /* Start the scheduler: ensure tasks exist and reset frame state. */
@@ -1219,7 +1235,7 @@ static inline void prvTTAccumulateSchedulerCyclesFromISR(TickType_t xNow,
  * What it does:
  * - Forces termination of any task that is still running.
  * - Resets per-task state, cursor positions, and frame metrics.
- * Why it matters: each major frame must start with a clean slate. */
+ * Goal: start each major frame with a clean slate. */
 static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t ulSchedBeginCycle)
 {
     /* Major frame boundary: force-kill unfinished tasks and reset state. */
@@ -1296,7 +1312,7 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
  * What it does:
  * - If an HRT task passed its end time, it is force-killed and reported.
  * - If any task is DONE, clears the running slot and advances SRT.
- * Why it matters: keeps the CPU slot consistent and enforces deadlines. */
+ * Goal: keep the CPU slot consistent and enforce deadlines. */
 static void prvTTHandleRunningTaskStateFromISR(TickType_t xNow)
 {
     /* Check the currently running task for deadline and completion. */
@@ -1340,7 +1356,7 @@ static void prvTTHandleRunningTaskStateFromISR(TickType_t xNow)
  * What it does:
  * - If an SRT is running and an HRT start time has arrived, preempts it.
  * - If CPU is free and start time reached, releases the HRT task.
- * Why it matters: HRT tasks have strict windows and highest priority. */
+ * Goal: ensure HRT tasks have strict windows and highest priority. */
 static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow,
                                              uint32_t ulSchedBeginCycle)
 {
@@ -1397,7 +1413,7 @@ static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow,
  * What it does:
  * - If no task is running, releases the next SRT in round-robin order.
  * - If nothing can run, marks the system as idle for trace/metrics.
- * Why it matters: fills unused CPU time while preserving HRT priority. */
+ * Goal: fill unused CPU time while preserving HRT priority. */
 static void prvTTTryDispatchSrtFromISR(uint8_t sf, TickType_t xNow)
 {
     /* Try to dispatch the next SRT task if CPU is idle. */
@@ -1439,7 +1455,7 @@ static void prvTTTryDispatchSrtFromISR(uint8_t sf, TickType_t xNow)
  * 1) Compute time since major-frame start to find current subframe.
  * 2) If at major-frame boundary, finalize metrics and reset state.
  * 3) Otherwise: update running task state, try HRT, then try SRT.
- * Why it matters: this is the deterministic heartbeat of the scheduler. */
+ * This is the deterministic heartbeat of the scheduler. */
 void vTTTickHook(void)
 {
     /* Main TT scheduler logic, called from the RTOS tick ISR. */
