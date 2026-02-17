@@ -10,11 +10,11 @@ Input summary
 - task_count: 8
 
 Schedulability summary
-- HRT wcet sum: 17300 us (34.60% of major frame)
-- SRT wcet sum: 5000 us
-- Total wcet sum: 22300 us (44.60% of major frame)
-- Slack available for SRT: 32700 us
-- Max release quantization jitter: 0.000 ticks
+- HRT wcet sum: 16100 us (32.20% of major frame)
+- SRT wcet sum: 4800 us
+- Total wcet sum: 20900 us (41.80% of major frame)
+- Slack available for SRT: 33900 us
+- Max release quantization jitter: 0.800 ticks
 
 Checks
 - Release jitter target <= 1 tick: PASS

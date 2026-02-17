@@ -62,6 +62,17 @@
 
 /* Release jitter requirement: <= 1 tick. */
 #define TT_MAX_RELEASE_JITTER_TICKS (1u)
+/* Busy-wait kill polling cadence.
+ * Poll every (TT_KILL_POLL_MASK + 1) loop iterations.
+ * Lower values reduce kill latency but add more polling overhead.
+ * Default 0x1F => poll every 32 iterations. */
+#ifndef TT_KILL_POLL_MASK
+    #define TT_KILL_POLL_MASK (0x1fu)
+#endif
+/* Do not dispatch SRT if next HRT release is within this many ticks. */
+#ifndef TT_SRT_GUARD_BAND_TICKS
+    #define TT_SRT_GUARD_BAND_TICKS (1u)
+#endif
 
 /* CPU overhead requirement: <= 10% when HRT task count <= 8. */
 #define TT_CPU_OVERHEAD_MAX_PCT (10u)

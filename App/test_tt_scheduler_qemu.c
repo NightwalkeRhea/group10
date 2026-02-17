@@ -34,6 +34,7 @@
 
 #include "tt_config.h"
 #include "tt_error_handling.h"
+#include "tt_generated_schedule.h"
 #include "tt_scheduler.h"
 #include "tt_trace.h"
 
@@ -899,6 +900,36 @@ static int prvTestCpuOverheadRequirement8Tasks( void )
     return 0;
 }
 
+static int prvTestGeneratedTimelineNoDeadlineMiss( void )
+{
+    TT_ErrorCode xErr = TT_ERR_NONE;
+    TT_RuntimeMetricsSummary xSummary;
+
+    vTTErrorClear();
+    vTTTraceClear();
+    prvResetTraceProbes();
+    vTTTraceSetSink( prvTraceSink, NULL );
+
+    if( xTTConfigureScheduler( xGeneratedTimelineTasks, usGeneratedTimelineTaskCount, &xErr ) != pdPASS )
+    {
+        return 1;
+    }
+
+    vTTStart();
+
+    if( prvWaitForMetricsFrame( 12U, &xSummary, pdMS_TO_TICKS( 1000U ) ) == pdFALSE )
+    {
+        return 1;
+    }
+
+    if( ulTTErrorGetCount( TT_ERR_RT_DEADLINE_MISS ) != 0U )
+    {
+        return 1;
+    }
+
+    return 0;
+}
+
 typedef int ( * TT_TestFn_t )( void );
 
 static int prvRunOne( const char * pcName,
@@ -960,6 +991,9 @@ int iTTSchedulerRunTests( void )
     if( iRc != 0 ) { goto done; }
 
     iRc = prvRunOne( "TTSchedCpuOverhead8", prvTestCpuOverheadRequirement8Tasks );
+    if( iRc != 0 ) { goto done; }
+
+    iRc = prvRunOne( "TTSchedGeneratedNoDeadlineMiss", prvTestGeneratedTimelineNoDeadlineMiss );
     if( iRc != 0 ) { goto done; }
 
     printf( "TT SCHED TESTS: PASS\n" );

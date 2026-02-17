@@ -139,6 +139,8 @@ static void vTimelineCommTestTask(void *pvParameters){
     /* Tests use a private trace sink for assertions.
      * Reset it so vTTStart() installs the default print sink. */
     vTTTraceSetSink( NULL, NULL );
+    /* Drop any residual test-phase events so runtime trace starts cleanly. */
+    vTTTraceClear();
 
     /* After tests pass, switch to generated timeline and start periodic runtime. */
     vGeneratedConfigureScheduler();

@@ -55,8 +55,9 @@
  * - Each TT task has a persistent worker task that sleeps on a notification.
  * - The tick hook (vTTTickHook) decides what to release each tick.
  * - Releasing a task = notify its worker, which runs the user function.
- * - Tasks must call vTTMarkDone() when finished; otherwise they are forced off
- *   at their deadline (HRT) or at the major-frame boundary.
+ * - Tasks should call vTTMarkDone() on completion for lowest handoff latency.
+ * - Worker wrapper enforces vTTMarkDone() as a safety fallback on return.
+ * - Overruns are forced off at deadline (HRT) or at major-frame boundary.
  *
  * Safety/metrics:
  * - If a task overruns its window, it is marked KILLED and cleaned up.
@@ -1249,7 +1250,6 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
         if (tt.rt[idx].state == RT_DONE)
         {
             /* Task already completed before frame edge; do not emit a false kill. */
-            tt.running_task_idx = -1;
             if (tt.rt[idx].xTaskType == TT_SRT)
             {
                 tt_srt_advance();
@@ -1270,17 +1270,22 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
         }
     }
 
-    /* Reset all task states for the next major frame. */
+    /* Reset task states for the next major frame.
+     * Keep kill-pending tasks untouched until they acknowledge in task context. */
     for (uint16_t i = 0u; i < tt.task_count; i++)
     {
-        if ((int16_t)i == tt.running_task_idx)
+        uint8_t kill_pending = ((tt.rt[i].state == RT_KILLED) || (tt_kill_is_set(i) != 0u)) ? 1u : 0u;
+
+        /* Runtime timing is always closed at boundary handling. */
+        tt.rt[i].run_timing_active = 0u;
+
+        if (kill_pending != 0u)
         {
             continue;
         }
 
         tt.rt[i].state = RT_INACTIVE;
         tt_kill_clear(i);
-        tt.rt[i].run_timing_active = 0u;
     }
 
     prvTTAccumulateSchedulerCyclesFromISR(xNow, ulSchedBeginCycle);
@@ -1412,6 +1417,38 @@ static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow,
     return pdTRUE;
 }
 
+/* Return 1 if next pending HRT release is too close to start an SRT safely. */
+static uint8_t prvTTWithinSrtGuardBand(uint8_t sf, TickType_t xNow)
+{
+    TickType_t xGuardTicks = (TickType_t)TT_SRT_GUARD_BAND_TICKS;
+
+    if (xGuardTicks == 0u)
+    {
+        return 0u;
+    }
+
+    for (uint8_t sf_idx = sf; sf_idx < TT_SUBFRAME_COUNT; sf_idx++)
+    {
+        TT_SubframeHrtList *list = &tt.table.hrt[sf_idx];
+        uint8_t pos = tt.cursor.next_hrt_pos[sf_idx];
+
+        for (; pos < list->count; pos++)
+        {
+            uint16_t idx = (uint16_t)list->task_idx[pos];
+            TickType_t xStartAbs = tt.major_start_tick + tt.rt[idx].start_tick;
+
+            if (xStartAbs < xNow)
+            {
+                continue;
+            }
+
+            return ((xStartAbs - xNow) < xGuardTicks) ? 1u : 0u;
+        }
+    }
+
+    return 0u;
+}
+
 /* Attempt to dispatch the next SRT task if CPU is idle (ISR).
  * What it does:
  * - If no task is running, releases the next SRT in round-robin order.
@@ -1420,9 +1457,8 @@ static BaseType_t prvTTTryDispatchHrtFromISR(uint8_t sf, TickType_t xNow,
 static void prvTTTryDispatchSrtFromISR(uint8_t sf, TickType_t xNow)
 {
     /* Try to dispatch the next SRT task if CPU is idle. */
-    (void)sf;
-
-    if ((tt.running_task_idx >= 0) || (tt.srt.count == 0u))
+    if ((tt.running_task_idx >= 0) || (tt.srt.count == 0u) ||
+        (prvTTWithinSrtGuardBand(sf, xNow) != 0u))
     {
         /* If we just became idle, emit an idle-start trace. */
         if ((tt.running_task_idx < 0) && (tt.idle == 0u))
@@ -1433,21 +1469,30 @@ static void prvTTTryDispatchSrtFromISR(uint8_t sf, TickType_t xNow)
         return;
     }
 
-    uint16_t idx = (uint16_t)tt.srt.task_idx[tt.srt.srt_pos];
-    if (tt.rt[idx].state == RT_KILLED)
+    /* Find the next runnable SRT; skip killed entries with a bounded scan. */
+    for (uint8_t scanned = 0u; scanned < tt.srt.count; scanned++)
     {
-        return;
-    }
-
-    {
+        uint16_t idx = (uint16_t)tt.srt.task_idx[tt.srt.srt_pos];
         BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-        if (prvTTReleaseTaskFromISR(idx, sf, &xHigherPriorityTaskWoken) == pdPASS)
+
+        if (tt.rt[idx].state != RT_KILLED)
         {
-            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+            if (prvTTReleaseTaskFromISR(idx, sf, &xHigherPriorityTaskWoken) == pdPASS)
+            {
+                portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+            }
+            return;
         }
+
+        tt_srt_advance();
     }
 
-    (void)xNow;
+    /* No runnable SRT found; remain idle. */
+    if (tt.idle == 0u)
+    {
+        vTTTraceLogFromISR(TT_TRACE_IDLE_START, 0u, 0u);
+        tt.idle = 1u;
+    }
 }
 
 /* =========================

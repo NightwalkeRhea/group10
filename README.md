@@ -71,6 +71,30 @@ Current scheduler test labels in `qemu_test.log`:
 - `TTSchedFrameRepeat`
 - `TTSchedJitter`
 - `TTSchedCpuOverhead8`
+- `TTSchedGeneratedNoDeadlineMiss`
+
+## Requirement Logs (`App/output/requirements`)
+
+After `make -C App test-qemu`, the script `App/tools/split_requirement_logs.sh` extracts
+per-requirement evidence from:
+
+- `App/output/qemu_test.log`
+- `App/output/tt_metrics.log`
+
+and writes compact files into:
+
+- `App/output/requirements/00_suite_summary.log`
+- `App/output/requirements/01_stress_overlap_hrt.log`
+- `App/output/requirements/02_edge_minimal_gap.log`
+- `App/output/requirements/03_timing_jitter.log`
+- `App/output/requirements/04_determinism_frame_repeat.log`
+- `App/output/requirements/05_srt_preemption.log`
+- `App/output/requirements/06_cpu_overhead_8_tasks.log`
+- `App/output/requirements/07_mailbox_stress.log`
+- `App/output/requirements/08_generated_no_deadline_miss.log`
+
+These are **output artifacts** (test evidence), not scheduler inputs.
+Inputs/schedule scenarios live under `App/config_framework/examples/*.json`.
 
 ## Timeline Schedules (JSON Examples)
 
@@ -129,8 +153,8 @@ See `MAP.md` for:
 
 - Forced termination is cooperative-safe:
   - scheduler sets kill/deadline flags
-  - TT tasks must check `vTT_KillRequested()` at safe points
-  - TT tasks must complete with `vTT_MarkDoneAndPark()`
+  - TT tasks must check `ucTTKillRequested()` at safe points
+  - TT tasks must complete with `vTTMarkDoneAndPark()`
 - No blocking inside critical sections.
 - Keep critical sections short and bounded.
 

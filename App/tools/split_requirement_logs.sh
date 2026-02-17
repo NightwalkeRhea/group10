@@ -75,4 +75,10 @@ search_lines() {
     search_lines "MailboxStressLoop: (PASS|FAIL)" "${QEMU_LOG}"
 } > "${REQ_DIR}/07_mailbox_stress.log"
 
+{
+    echo "[requirement] generated_timeline_no_deadline_miss"
+    search_lines "TTSchedGeneratedNoDeadlineMiss: (PASS|FAIL)" "${QEMU_LOG}"
+    search_lines "DEADLINE_MISS|TT_ERR_RT_DEADLINE_MISS" "${QEMU_LOG}"
+} > "${REQ_DIR}/08_generated_no_deadline_miss.log"
+
 echo "Requirement logs written: ${REQ_DIR}"

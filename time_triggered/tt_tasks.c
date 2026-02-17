@@ -56,7 +56,7 @@ static uint8_t prvBusyWaitOrKill(uint16_t id, uint32_t loops)
     {
         __asm volatile("nop");
 
-        if ((i & 0x1fu) == 0u)
+        if ((i & TT_KILL_POLL_MASK) == 0u)
         {
             if (ucTTKillRequested(id) != 0u)
             {
@@ -86,11 +86,11 @@ void vTask1_InputScan(void *arg)
 
     if (prvBusyWaitOrKill(id, 260000u) != 0u)
     {
-        vTTMarkDoneAndPark(id);
+        vTTMarkDone(id);
         return;
     }
 
-    vTTMarkDoneAndPark(id);
+    vTTMarkDone(id);
     return;
 }
 
@@ -107,11 +107,11 @@ void vTask2_Debounce(void *arg)
 
     if (prvBusyWaitOrKill(id, 260000u) != 0u)
     {
-        vTTMarkDoneAndPark(id);
+        vTTMarkDone(id);
         return;
     }
 
-    vTTMarkDoneAndPark(id);
+    vTTMarkDone(id);
     return;
 }
 
@@ -128,11 +128,11 @@ void vTask3_LocalProcessing(void *arg)
 
     if (prvBusyWaitOrKill(id, 260000u) != 0u)
     {
-        vTTMarkDoneAndPark(id);
+        vTTMarkDone(id);
         return;
     }
 
-    vTTMarkDoneAndPark(id);
+    vTTMarkDone(id);
     return;
 }
 
@@ -149,11 +149,11 @@ void vTask4_CANRX(void *arg)
 
     if (prvBusyWaitOrKill(id, 230000u) != 0u)
     {
-        vTTMarkDoneAndPark(id);
+        vTTMarkDone(id);
         return;
     }
 
-    vTTMarkDoneAndPark(id);
+    vTTMarkDone(id);
     return;
 }
 
@@ -170,11 +170,11 @@ void vTask5_BodyLogic(void *arg)
 
     if (prvBusyWaitOrKill(id, 320000u) != 0u)
     {
-        vTTMarkDoneAndPark(id);
+        vTTMarkDone(id);
         return;
     }
 
-    vTTMarkDoneAndPark(id);
+    vTTMarkDone(id);
     return;
 }
 
@@ -191,11 +191,11 @@ void vTask6_Output(void *arg)
 
     if (prvBusyWaitOrKill(id, 230000u) != 0u)
     {
-        vTTMarkDoneAndPark(id);
+        vTTMarkDone(id);
         return;
     }
 
-    vTTMarkDoneAndPark(id);
+    vTTMarkDone(id);
     return;
 }
 
@@ -213,11 +213,11 @@ void vTask7_Diagnostics(void *arg)
 
     if (prvBusyWaitOrKill(id, 260000u) != 0u)
     {
-        vTTMarkDoneAndPark(id);
+        vTTMarkDone(id);
         return;
     }
 
-    vTTMarkDoneAndPark(id);
+    vTTMarkDone(id);
     return;
 }
 
@@ -230,10 +230,10 @@ void vTask8_Logging(void *arg)
 
     if (prvBusyWaitOrKill(id, 260000u) != 0u)
     {
-        vTTMarkDoneAndPark(id);
+        vTTMarkDone(id);
         return;
     }
 
-    vTTMarkDoneAndPark(id);
+    vTTMarkDone(id);
     return;
 }
