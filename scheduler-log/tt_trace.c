@@ -33,6 +33,8 @@ __attribute__((weak)) void vTTMetricsDrain(void)
 {
 }
 
+static volatile uint32_t SystemSystickReload; /* For cycle-to-time conversion in trace. */
+
 static TT_TraceEvent tt_trace_buf[TT_TRACE_LEN];
 static volatile uint16_t tt_trace_head = 0;
 static volatile uint16_t tt_trace_tail = 0;
@@ -44,6 +46,13 @@ static void *tt_sink_ctx = NULL;
     /* Drain period (ticks) when no event is immediately available. */
     #define TT_TRACE_DRAIN_PERIOD_TICKS    ( 5u )
 #endif
+
+void vSetSystemSystickReload(uint32_t reload)
+{
+    taskENTER_CRITICAL();
+    SystemSystickReload = (uint32_t)reload;
+    taskEXIT_CRITICAL();
+}
 
 /* Return next ring-buffer index with wrap-around. */
 static inline uint16_t tt_trace_next(uint16_t v)
@@ -63,10 +72,36 @@ static void tt_trace_push(TT_TraceEvent ev)
     tt_trace_head = next;
 }
 
+
+uint16_t xSysTickPercentage(void)
+{
+    uint32_t val;
+
+    taskENTER_CRITICAL();
+    val   = SysTick->VAL;            // Current SysTick counter (counts down)
+    taskEXIT_CRITICAL();
+
+    val = ((SystemSystickReload - val)*1000)/SystemSystickReload;
+    return (uint16_t)val;
+}
+
+
+uint16_t xSysTickPercentageFromISR(void)
+{
+    uint32_t val;
+
+    //UBaseType_t saved = taskENTER_CRITICAL_FROM_ISR();
+    val   = SysTick->VAL; //most likely atomic on Cortex-M  
+    //taskEXIT_CRITICAL_FROM_ISR(saved);
+    val = ((SystemSystickReload - val)*1000)/SystemSystickReload;
+    return (uint16_t)val;
+}
+
 /* Log one trace event from task context. */
 void vTTTraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info)
 {
     TT_TraceEvent ev;
+    ev.tick_percentage = xSysTickPercentage(); /* DWT->CYCCNT is not reliable in task context due to preemption. */
     ev.tick = xTaskGetTickCount();
     ev.task_id = task_id;
     ev.event = (uint8_t)event;
@@ -81,6 +116,7 @@ void vTTTraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info)
 void vTTTraceLogFromISR(TT_TraceEventType event, uint16_t task_id, uint16_t info)
 {
     TT_TraceEvent ev;
+    ev.tick_percentage = xSysTickPercentageFromISR();
     ev.tick = xTaskGetTickCountFromISR();
     ev.task_id = task_id;
     ev.event = (uint8_t)event;

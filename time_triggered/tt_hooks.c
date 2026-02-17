@@ -118,24 +118,27 @@ void vTTTraceEmit(const TT_TraceEvent *event)
 
     if (type == TT_TRACE_FORCED_TERMINATION)
     {
-        printf("[ %u ] task=%s %s reason=%s\n",
+        printf("[ tick:%u.%u ] task=%s %s reason=%s\n",
                (unsigned)prvTraceDisplayTick(event->tick),
+               (unsigned)event->tick_percentage,    
                task_name,
                prvTraceEventName(type),
                prvTerminationReasonName(event->info));
     }
     else if (type == TT_TRACE_DEADLINE_MISS)
     {
-        printf("[ %u ] task=%s %s deadline_tick=%u\n",
-               (unsigned)prvTraceDisplayTick(event->tick),
+        printf("[ tick:%u.%u ] task=%s %s deadline_tick=%u\n",
+            (unsigned)prvTraceDisplayTick(event->tick),
+               (unsigned)event->tick_percentage,
                task_name,
                prvTraceEventName(type),
                (unsigned)event->info);
     }
     else
     {
-        printf("[ %u ] task=%s %s\n",
-               (unsigned)prvTraceDisplayTick(event->tick),
+        printf("[ tick:%u.%u ] task=%s %s\n",
+            (unsigned)prvTraceDisplayTick(event->tick),
+               (unsigned)event->tick_percentage,
                task_name,
                prvTraceEventName(type));
     }

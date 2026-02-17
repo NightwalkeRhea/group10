@@ -65,11 +65,14 @@ typedef enum
 
 typedef struct
 {
+    uint16_t tick_percentage; /* 0.0-100.0% of the tick elapsed at event time. */
     TickType_t tick;
     uint16_t task_id;
     uint8_t event;
     uint16_t info;
 } TT_TraceEvent;
+
+void vSetSystemSystickReload(uint32_t reload);
 
 /* Log events from task and ISR context. */
 void vTTTraceLog(TT_TraceEventType event, uint16_t task_id, uint16_t info);

@@ -33,6 +33,7 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
+#include "tt_trace.h"
 
 #include "core_cm3.h"
 
@@ -395,6 +396,8 @@ static void tt_enable_cycle_counter(void)
     DWT->CYCCNT = 0u;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
     tt_cycles_enabled = ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0u) ? 1u : 0u;
+
+    vSetSystemSystickReload(SysTick->LOAD + 1u); /* For cycle-to-time conversion in trace. */
 }
 
 /* Reset all runtime metrics state for tasks and frames.
