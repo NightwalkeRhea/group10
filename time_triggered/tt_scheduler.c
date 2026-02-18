@@ -246,7 +246,7 @@ static StaticTask_t tt_task_tcbs[TT_MAX_TASKS];
 static StackType_t tt_task_stacks[TT_MAX_TASKS][TT_TASK_STACK_WORDS];
 static uint16_t tt_task_ids[TT_MAX_TASKS];
 
-/* Pending terminations bitset (set in ISR, executed by cleanup task) */
+/* Pending terminations bitset (set in ISR, acknowledged by worker tasks). */
 static volatile uint32_t tt_kill_mask[(TT_MAX_TASKS + 31u) / 32u];
 
 /* Trace drain task objects (static for deterministic allocation). */
@@ -696,7 +696,8 @@ static void tt_worker_task(void *pvParameters)
         vTTTraceLog(TT_TRACE_TASK_START, idx, 0u);
         tt.cfg[idx].pxTaskCode(tt.cfg[idx].pvParameters);
 
-        /* Safety: if a task function returns without explicitly parking, do it here. */
+        /* Safety: if a task function returns without explicitly calling vTTMarkDone(),
+         * finalize it here. */
         if ((tt.rt[idx].state == RT_RUNNING) || (tt.rt[idx].state == RT_KILLED))
         {
             vTTMarkDone(idx);
@@ -1249,7 +1250,7 @@ static BaseType_t prvTTHandleMajorFrameBoundaryFromISR(TickType_t xNow, uint32_t
         }
         else
         {
-            /* Force termination and record a deadline miss at frame boundary. */
+            /* Force termination at major-frame boundary. */
             tt_metrics_record_runtime_stop(idx, tt_cycle_from_tick_isr(xNow));
             tt_kill_set(idx);
             tt.rt[idx].state = RT_KILLED;

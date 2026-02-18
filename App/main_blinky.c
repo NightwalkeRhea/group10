@@ -37,8 +37,9 @@
  * Generic functions, such FreeRTOS hook functions, are defined in main.c.
  ******************************************************************************
  *
- * main_blinky() creates one queue, one software timer, and two tasks.  It then
- * starts the scheduler.
+ * main_blinky() initializes mailbox communication demo tasks, starts a software
+ * timer, launches a test/bootstrap task for timeline + scheduler validation,
+ * then starts the FreeRTOS scheduler.
  *
  * The Queue Send Task:
  * The queue send task is implemented by the prvQueueSendTask() function in
@@ -115,7 +116,7 @@ static TimelineMailbox_t xMbxFromTimer;
 static BlinkyMsg_t xStorageFromTask;
 static BlinkyMsg_t xStorageFromTimer;
 
-/* A software timer that is started from the tick hook. */
+/* Software timer created and started in main_blinky(). */
 static TimerHandle_t xTimer = NULL;
 
 /* Test function for intercommunication */
