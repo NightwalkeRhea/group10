@@ -154,7 +154,7 @@ See `MAP.md` for:
 - Forced termination is cooperative-safe:
   - scheduler sets kill/deadline flags
   - TT tasks must check `ucTTKillRequested()` at safe points
-  - TT tasks must complete with `vTTMarkDoneAndPark()`
+- TT tasks must complete with `vTTMarkDone()`
 - No blocking inside critical sections.
 - Keep critical sections short and bounded.
 

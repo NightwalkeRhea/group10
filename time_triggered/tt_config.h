@@ -42,21 +42,18 @@
  * ========================= */
 
 #define TT_TASK_STACK_WORDS (1024u)
-#define TT_CLEANUP_TASK_STACK_WORDS (1024u)
 #define TT_TRACE_DRAIN_TASK_STACK_WORDS (1024u)
 
 /* =========================
  *  Priorities
  * ========================= */
 
-/* HRT runs above SRT, but below cleanup/dispatcher helpers. */
+/* HRT runs above SRT tasks. */
 #define TT_HRT_PRIORITY (configMAX_PRIORITIES - 2u)
 
 /* SRT tasks must always be preemptible by HRT */
 #define TT_SRT_PRIORITY (configMAX_PRIORITIES - 3u)
 
-/* Dispatcher/cleanup task runs just above HRT tasks. */
-#define TT_CLEANUP_PRIORITY (configMAX_PRIORITIES - 1u)
 /* Trace drain runs below SRT to avoid perturbing scheduling decisions. */
 #define TT_TRACE_DRAIN_PRIORITY (configMAX_PRIORITIES - 4u)
 

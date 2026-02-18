@@ -85,7 +85,6 @@ typedef struct
 uint16_t usTTGetMyId(void);
 uint8_t ucTTKillRequested(uint16_t id);
 void vTTMarkDone(uint16_t id);
-void vTTMarkDoneAndPark(uint16_t id);
 
 /* =========================
  *  Scheduler lifecycle API

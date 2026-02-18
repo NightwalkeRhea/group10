@@ -794,14 +794,6 @@ void vTTMarkDone(uint16_t id)
     }
 }
 
-/* In persistent static mode this marks a job completion and returns to the
- * worker wrapper, which will block until the next release notification. */
-void vTTMarkDoneAndPark(uint16_t id)
-{
-    /* Mark a job done; worker will park until next release. */
-    vTTMarkDone(id);
-}
-
 /* Drain and print collected metrics (if enabled).
  * Intended to run in a task context to avoid ISR printing. */
 void vTTMetricsDrain(void)

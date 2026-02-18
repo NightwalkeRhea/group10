@@ -235,7 +235,7 @@ static void prvNominalTask( void * pvArg )
     ( void ) pvArg;
 
     ulNominalRuns++;
-    vTTMarkDoneAndPark( usMyId );
+    vTTMarkDone( usMyId );
     return;
 }
 
@@ -251,7 +251,7 @@ static void prvOverrunTask( void * pvArg )
     {
         if( ucTTKillRequested( usMyId ) != 0U )
         {
-            vTTMarkDoneAndPark( usMyId );
+            vTTMarkDone( usMyId );
             return;
         }
 
@@ -266,7 +266,7 @@ static void prvQuickTask0( void * pvArg )
     ( void ) pvArg;
 
     ulQuickTask0Runs++;
-    vTTMarkDoneAndPark( usMyId );
+    vTTMarkDone( usMyId );
     return;
 }
 
@@ -277,7 +277,7 @@ static void prvQuickTask1( void * pvArg )
     ( void ) pvArg;
 
     ulQuickTask1Runs++;
-    vTTMarkDoneAndPark( usMyId );
+    vTTMarkDone( usMyId );
     return;
 }
 
@@ -293,7 +293,7 @@ static void prvSrtSpinTask( void * pvArg )
     {
         if( ucTTKillRequested( usMyId ) != 0U )
         {
-            vTTMarkDoneAndPark( usMyId );
+            vTTMarkDone( usMyId );
             return;
         }
 
@@ -308,7 +308,7 @@ static void prvHrtPreemptTask( void * pvArg )
     ( void ) pvArg;
 
     ulHrtPreemptRuns++;
-    vTTMarkDoneAndPark( usMyId );
+    vTTMarkDone( usMyId );
     return;
 }
 
@@ -319,7 +319,7 @@ static void prvFrameRepeatTask( void * pvArg )
     ( void ) pvArg;
 
     ulFrameRuns++;
-    vTTMarkDoneAndPark( usMyId );
+    vTTMarkDone( usMyId );
     return;
 }
 
@@ -330,7 +330,7 @@ static void prvOverheadTask( void * pvArg )
     ( void ) pvArg;
 
     ulOverheadRuns++;
-    vTTMarkDoneAndPark( usMyId );
+    vTTMarkDone( usMyId );
     return;
 }
 

@@ -78,9 +78,6 @@
 #define mainTASK_SEND_FREQUENCY_MS         pdMS_TO_TICKS( 200UL )
 #define mainTIMER_SEND_FREQUENCY_MS        pdMS_TO_TICKS( 2000UL )
 
-/* The number of items the queue can hold at once. */
-#define mainQUEUE_LENGTH                   ( 2 )
-
 /* The values sent to the queue receive task from the queue send task and the
  * queue send software timer respectively. */
 #define mainVALUE_SENT_FROM_TASK           ( 100UL )
