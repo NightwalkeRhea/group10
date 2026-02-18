@@ -218,7 +218,6 @@ static void prvQueueSendTask( void * pvParameters )
         xMsg.ulValue = mainVALUE_SENT_FROM_TASK;
         xMsg.xTick = xTaskGetTickCount();
         
-        // write to the mailbox. Why are we casting to void? AAAA ok. 
         (void) xTimelineMailboxWrite(&xMbxFromTask, &xMsg);
     }
 }
@@ -237,7 +236,7 @@ static void prvQueueSendTimerCallback( TimerHandle_t xTimerHandle )
     BlinkyMsg_t xMsg;
     xMsg.ulValue = mainVALUE_SENT_FROM_TIMER;
     xMsg.xTick = xTaskGetTickCount();
-    // write to the other mailbox that's from the timer.
+    /* Write to the other mailbox that's from the timer. */
     (void) xTimelineMailboxWrite(&xMbxFromTimer, &xMsg);
 }
 /*-----------------------------------------------------------*/

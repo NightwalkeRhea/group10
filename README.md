@@ -1,428 +1,166 @@
-# scheduler-FreeRTOS
-This project implements a deterministic, timeline-based scheduler on top of FreeRTOS for Cortex-M3 QEMU.
+# Precise Timeline Scheduler for FreeRTOS (Cortex-M3 QEMU)
 
-## Current Implementation (Cortex-M3 QEMU)
+This repository implements a deterministic, timeline-driven scheduler on top of FreeRTOS for the 2026 project assignment.
 
-- Target demo path: `FreeRTOS/FreeRTOS/Demo/CORTEX_MPS2_QEMU_IAR_GCC`
-- Tick baseline: `configTICK_RATE_HZ = 1000` (`1 tick = 1 ms`)
-- Runtime entry:
-  - tests run first from `App/main_blinky.c`
-  - generated timeline is configured with `vGeneratedConfigureScheduler()`
-  - timeline runtime starts with `vTTStart()`
-- Tick hook integration:
-  - `vApplicationTickHook()` in `FreeRTOS/FreeRTOS/Demo/CORTEX_MPS2_QEMU_IAR_GCC/main.c`
-  - forwards to `vTTTickHook()`
+The implementation targets the FreeRTOS Cortex-M3 QEMU demo and provides:
+- timeline-based task release and execution,
+- HRT/SRT behavior with deterministic frame repetition,
+- mailbox-based inter-task communication,
+- tick-level tracing and runtime metrics,
+- automated QEMU regression tests.
 
-## Build and Test
+# Quick setup
 
-```bash
-# Main target-side regression run (mailbox + TT scheduler tests)
-make -C App test-qemu
-
-# Wrapper test entrypoint
-make -C tests
-
-# Run with trace print path disabled
-make -C App test-qemu TRACE_MODE=0
-
-# Optional: extend timeout when debugging
-make -C App test-qemu TEST_TIMEOUT=10
+1. Clone the repository and initialize submodules.
+```sh
+git clone [https://baltig.polito.it/eos25/group10.git]()
+cd group10
+git submodule update --init --recursive
 ```
 
-Trace output behavior:
+2. Install required tools.
+- `arm-none-eabi-gcc`
+- `qemu-system-arm`
+- `arm-none-eabi-gdb` or `gdb-multiarch`
+- `python3`
+- `make`
 
-- `TRACE_MODE=1` (default): prints formatted TT runtime logs and metrics (`[TT_FRAME_METRIC]`, `[TT_TASK_METRIC]`, `[TT_REQ]`).
-- `TRACE_MODE=0`: keeps tests running, but disables formatted TT trace/metrics printing.
-
-### What `test-qemu` runs
-
-`make -C App test-qemu`:
-
-1. Builds `App/output/RTOSDemo.out`
-2. Runs QEMU and captures UART output in `App/output/qemu_test.log`
-3. Executes `iTimelineCommRunTests()` and `iTTSchedulerRunTests()` from `App/main_blinky.c`
-4. Passes only if log contains:
-   - `ALL TESTS: PASS`
-   - `TT SCHED TESTS: PASS`
-
-Current mailbox test labels in `qemu_test.log`:
-
-- `MailboxBasic`
-- `MailboxUnstableRead`
-- `EventBits`
-- `MailboxOverwrite`
-- `MailboxMultipleReaders`
-- `MailboxStressLoop`
-- `MailboxChecksumTornRead`
-- `MailboxTwoReadersRates`
-
-Current scheduler test labels in `qemu_test.log`:
-
-- `TTSchedCfgNull`
-- `TTSchedCfgCount`
-- `TTSchedCfgTimeOrder`
-- `TTSchedCfgSubframe`
-- `TTSchedCfgTooManyHrt`
-- `TTSchedCfgOverlap`
-- `TTSchedNominalRun`
-- `TTSchedDeadlineMiss`
-- `TTSchedMinimalGap`
-- `TTSchedSrtPreempt` (includes preemption + no-overlap assertion)
-- `TTSchedFrameRepeat`
-- `TTSchedJitter`
-- `TTSchedCpuOverhead8`
-- `TTSchedGeneratedNoDeadlineMiss`
-
-## Requirement Logs (`App/output/requirements`)
-
-After `make -C App test-qemu`, the script `App/tools/split_requirement_logs.sh` extracts
-per-requirement evidence from:
-
-- `App/output/qemu_test.log`
-- `App/output/tt_metrics.log`
-
-and writes compact files into:
-
-- `App/output/requirements/00_suite_summary.log`
-- `App/output/requirements/01_stress_overlap_hrt.log`
-- `App/output/requirements/02_edge_minimal_gap.log`
-- `App/output/requirements/03_timing_jitter.log`
-- `App/output/requirements/04_determinism_frame_repeat.log`
-- `App/output/requirements/05_srt_preemption.log`
-- `App/output/requirements/06_cpu_overhead_8_tasks.log`
-- `App/output/requirements/07_mailbox_stress.log`
-- `App/output/requirements/08_generated_no_deadline_miss.log`
-
-These are **output artifacts** (test evidence), not scheduler inputs.
-Inputs/schedule scenarios live under `App/config_framework/examples/*.json`.
-
-## Timeline Schedules (JSON Examples)
-
-Generate schedule artifacts from JSON:
-
-```bash
-# Default example (schedule_example)
+3. (Optional) Regenerate schedule files from JSON.
+```sh
 bash App/config_framework/run_framework.sh
-
-# List available examples
-bash App/config_framework/run_framework.sh --list
-
-# Run specific examples by name
-bash App/config_framework/run_framework.sh schedule_example
-bash App/config_framework/run_framework.sh valid_normal_alt
-bash App/config_framework/run_framework.sh valid_dense_alt
-bash App/config_framework/run_framework.sh valid_minimal
-bash App/config_framework/run_framework.sh valid_jitter_edge
-bash App/config_framework/run_framework.sh invalid_overlap
-
-# Run with full JSON path
-bash App/config_framework/run_framework.sh App/config_framework/examples/schedule_example.json
 ```
 
-Then run tests with the generated schedule:
+# Running standalone simulations
 
-```bash
+Build and run the QEMU image:
+```sh
+make -C App build
+make -C App run
+```
+
+Useful runtime options:
+- `TRACE_MODE=1` (default): formatted trace output enabled.
+- `TRACE_MODE=0`: keep ring-buffer trace only; reduce print overhead.
+
+Example:
+```sh
+make -C App run TRACE_MODE=0
+```
+
+# Running regression tests (QEMU)
+
+Run the full target-side regression suite:
+```sh
 make -C App test-qemu
 ```
 
-Notes:
-
-- `test-qemu` does not parse JSON directly; it runs what is currently generated in `App/generated/tt_generated_schedule.c`.
-- `invalid_overlap` is an intentionally failing validation case and should exit with code `1`.
-
-## Generated Artifacts
-
-- Schedule source/header:
-  - `App/generated/tt_generated_schedule.c`
-  - `App/generated/tt_generated_schedule.h`
-- Generation report:
-  - `App/generated/tt_generated_report.txt`
-  - `App/generated/tt_generated_timeline.csv`
-- Linker map file:
-  - `App/output/RTOSDemo.map` (generated during build)
-
-## Project Map
-
-See `MAP.md` for:
-
-- component/file map
-- command map
-- test and schedule workflow map
-
-## Runtime Safety Rules
-
-- Forced termination is cooperative-safe:
-  - scheduler sets kill/deadline flags
-  - TT tasks must check `ucTTKillRequested()` at safe points
-- TT tasks must complete with `vTTMarkDone()`
-- No blocking inside critical sections.
-- Keep critical sections short and bounded.
-
-## Required Trace Event Coverage
-
-- task start
-- task end
-- deadline miss
-- forced termination reason
-- idle start/end
-
-
-# 🕒 Project 1 — Precise Timeline-Based Scheduler for FreeRTOS
-
-## 📌 Overview
-
-This project implements a deterministic, timeline-driven scheduler for FreeRTOS, replacing the default priority-based scheduling model.
-
-The scheduler follows a time-triggered architecture based on:
-
-- A Major Frame
-- Multiple Sub-Frames
-- Statically defined task execution windows
-
-Each task executes at a predefined time inside a cyclic schedule, guaranteeing:
-
-- Deterministic behavior
-- Repeatable execution
-- Predictable timing
-- No dynamic priority manipulation
-
-The schedule is replayed identically at every major frame repetition.
-
----
-
-# 🏗️ Scheduling Model
-
-## 🧭 Major Frame Structure
-
-The scheduler operates within a compile-time defined major frame (e.g., 100 ms or 1 s).
-
-The major frame is divided into sub-frames, each representing a fixed execution window.
-
-Example:
-
-Major Frame = 100 ms  
-Sub-frames  = 10 × 10 ms  
-
-The entire schedule repeats cyclically.
-
----
-
-# 🧩 Task Model
-
-- Each task is implemented as a single-run function
-- No internal periodic loops
-- No self-rescheduling
-- Communication via polling only
-- Activation and termination fully controlled by the scheduler
-
----
-
-# 🧱 Task Categories
-
-## 🛑 Hard Real-Time (HRT) Tasks
-
-- Assigned to a specific sub-frame
-- Have predefined start and end times
-- Spawned at the beginning of their slot
-- Non-preemptive
-- If still running at deadline → terminated
-
-Example:
-
-Task_A → Sub-frame 2 (20–30 ms)  
-Start = 21 ms  
-End   = 27 ms  
-
-Finish at 26 ms → OK  
-Still running at 27 ms → Terminated  
-
----
-
-## 🌿 Soft Real-Time (SRT) Tasks
-
-- Executed during idle time left by HRT tasks
-- Fixed compile-time execution order
-- Preemptible by HRT tasks
-- No completion guarantees
-
-Example:
-
-Sub-frame 5 (40–50 ms)  
-HRT Task_B uses 4 ms  
-Remaining 6 ms used by:  
-Task_X → Task_Y → Task_Z  
-
----
-
-# 🔁 Major Frame Repetition
-
-At the end of each major frame:
-
-- All tasks are reset or recreated
-- Internal state is restored
-- The timeline restarts identically
-
-This guarantees deterministic repetition across frames.
-
----
-
-# ⚙️ Configuration Interface
-
-All scheduling parameters are defined in a dedicated configuration structure.
-
-Example:
-
-```c
-typedef struct {
-    const char* task_name;
-    TaskFunction_t function;
-    TaskType_t type; // HARD_RT or SOFT_RT
-    uint32_t ulStart_time;
-    uint32_t ulEnd_time;
-    uint32_t ulSubframe_id;
-} TimelineTaskConfig_t;
+Alternative wrapper:
+```sh
+make -C tests
 ```
 
-A system call such as:
-
-```c
-vConfigureScheduler(TimelineConfig_t *cfg);
+Optional parameters:
+```sh
+make -C App test-qemu TEST_TIMEOUT=10
+make -C App test-qemu TRACE_MODE=0
 ```
 
-Must:
+A run passes only if UART log contains:
+- `ALL TESTS: PASS`
+- `TT SCHED TESTS: PASS`
 
-- Parse configuration
-- Create required FreeRTOS structures
-- Initialize the timeline scheduling environment
+# GitLab CI
 
-Efficient internal task representation is a key design objective of this project.
+This repository includes a pipeline definition at `.gitlab-ci.yml`.
 
----
+Pipeline stages:
+- `generate`: runs `bash App/config_framework/run_framework.sh schedule_example`
+- `build`: runs `make -C App build`
+- `test`: runs `make -C App test-qemu TEST_TIMEOUT=20`
 
-# 📋 Mandatory Requirements (Applicable to All Projects)
+Artifacts uploaded by CI:
+- `App/generated/tt_generated_schedule.c`
+- `App/generated/tt_generated_schedule.h`
+- `App/generated/tt_generated_report.txt`
+- `App/generated/tt_generated_timeline.csv`
+- `App/output/RTOSDemo.out`
+- `App/output/RTOSDemo.map`
+- `App/output/qemu_test.log`
+- `App/output/qemu_test.err`
+- `App/output/tt_metrics.log`
+- `App/output/requirements/`
 
-The following requirements are strictly mandatory.
+# Logs and generated artifacts
 
----
+Main runtime and test artifacts are written under `App/output/`:
+- `qemu_test.log`: UART output used for pass/fail detection.
+- `qemu_test.err`: QEMU stderr capture.
+- `tt_metrics.log`: extracted metric lines.
+- `requirements/*.log`: requirement-focused split logs.
+- `RTOSDemo.out`, `RTOSDemo.map`: ELF and linker map.
 
-## ⏱️ Non-Functional Requirements
+Generated schedule artifacts are written under `App/generated/`:
+- `tt_generated_schedule.h`
+- `tt_generated_schedule.c`
+- `tt_generated_report.txt`
+- `tt_generated_timeline.csv`
 
-- Release Jitter ≤ 1 tick
-- CPU Overhead ≤ 10% (with ≤ 8 tasks)
-- Must run on QEMU Cortex-M
-- Thread-safe implementation using FreeRTOS primitives only
-- Clear API documentation and timing model description
-- Strict adherence to FreeRTOS coding guidelines
+# Scheduler API surface
 
----
+Main scheduler interface is in `time_triggered/tt_scheduler.h`:
+- `xTTConfigureScheduler(...)`, `vTTConfigureScheduler(...)`
+- `vTTStart()`
+- `vTTTickHook()`
+- `usTTGetMyId()`, `ucTTKillRequested()`, `vTTMarkDone()`
 
-## ⚠️ Error Handling & Edge Cases
+Trace interface is in `scheduler-log/tt_trace.h`:
+- `vTTTraceLog(...)`, `vTTTraceLogFromISR(...)`
+- `ucTTTraceGet(...)`, `vTTTraceClear(...)`
+- `vTTTraceSetSink(...)`, `vTTTraceDrainTask(...)`
 
-- All errors handled via dedicated hook functions
-- Follow FreeRTOS error-handling style
-- Must handle:
-  - Deadline violations
-  - Task overruns
-  - Invalid configurations
-  - Memory allocation failures
+# Configuration framework
 
----
+The configuration framework lives in `App/config_framework/`.
+It validates JSON schedules, performs schedulability checks, and generates C configuration files used by the runtime.
 
-## 📊 Trace and Monitoring System
+See `App/config_framework/README.md` for details.
 
-A dedicated trace module must be implemented.
+# Debugging
 
-### Required Logged Information
-
-- Task start tick
-- Task end tick
-- Deadline misses
-- Forced terminations
-- CPU idle time
-
-### Example Output
-
-```
-[ 21 ms ] Task_A start
-[ 26 ms ] Task_A end
-[ 40 ms ] Task_B start
-[ 47 ms ] Task_B deadline miss → terminated
-```
-
-Tick-level example:
-
-```
-[   0] A RELEASE
-[   0] A START
-[   5] A COMPLETE
-[  10] A RELEASE
-[  25] A DEADLINE_MISS
+Start QEMU as a GDB server and attach:
+```sh
+make -C App gdb_start
 ```
 
-Trace must support validation and regression testing.
+Or manually:
+```sh
+make -C App gdb_server_bg
+make -C App gdb_attach
+```
 
----
+If you hit a HardFault, you will stop in `prvGetRegistersFromStack()` from `startup_gcc.c`.
+In GDB, use CPU registers with `$` (for example `$pc`, `$psp`) and the saved globals without `$` (for example `pc`, `lr`, `psr`).
 
-## 🧪 Production & Regression Testing
+# Directory structure
 
-An automated test suite must be developed.
+Top-level project directories:
+- `App/`: build entrypoint, app wiring, mailbox tests, QEMU test harness.
+- `time_triggered/`: timeline scheduler core, task bodies, hooks, error handling.
+- `scheduler-log/`: trace ring buffer and emit/drain logic.
+- `tests/`: wrapper make targets for QEMU regression.
+- `FreeRTOS/`: FreeRTOS upstream tree (submodule and related sources).
 
-The suite must include:
+# Issues and troubleshooting
 
-- Stress tests (e.g., overlapping HRT tasks)
-- Edge-case tests (minimal timing gaps)
-- Timing consistency checks
-- Determinism verification
+Common checks:
+- Verify toolchain paths: `arm-none-eabi-gcc --version`, `qemu-system-arm --version`.
+- If `qemu_test.log` is empty, increase timeout: `TEST_TIMEOUT=10`.
+- If behavior differs across machines, compare:
+  - compiler version,
+  - QEMU version,
+  - generated schedule files in `App/generated/`.
 
-Each test must:
+# Contributing
 
-- Produce human-readable summaries
-- Include automatic pass/fail verification
-
-Example:
-
-Test 3 – Overlapping HRT Tasks: FAILED (Task_A killed at 32 ms)  
-Test 4 – SRT Preemption: PASSED  
-
----
-
-## ⚙️ Configuration Framework (Optional)
-
-A high-level configuration tool (e.g., Python script) may be implemented to:
-
-- Describe scheduling scenarios
-- Perform schedulability analysis
-- Generate FreeRTOS skeleton code
-
----
-
-# 📦 Deliverables
-
-- Modified FreeRTOS kernel with timeline scheduler
-- Configuration data structures and scheduler API
-- Trace and monitoring system (tick resolution)
-- Automated regression test suite
-- Documentation and example configurations
-
----
-
-# Licensing
-
-- Project-owned code in this repository is licensed under MIT (`LICENSE`).
-- Third-party code under `FreeRTOS/` and bundled dependencies keeps its original upstream licensing.
-- See `THIRD_PARTY_LICENSES.md` for scope and attribution notes.
-
----
-
-# 📌 Summary
-
-Project 1 replaces FreeRTOS's dynamic priority-based scheduler with a deterministic, cyclic, time-triggered scheduler.
-
-The system guarantees:
-
-- Predictability
-- Determinism
-- Controlled execution windows
-- Bounded timing behavior
-
-While fully respecting FreeRTOS architecture and coding standards.
+Use feature branches and keep commits scoped by subsystem (scheduler, trace, framework, tests).
+For submodule-related changes, commit inside the submodule first, then commit the updated submodule pointer in this repository.

@@ -1,0 +1,64 @@
+# FreeRTOS V202212.00
+# Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT
+
+stages:
+  - generate
+  - build
+  - test
+
+variables:
+  GIT_SUBMODULE_STRATEGY: recursive
+  TEST_TIMEOUT: "20"
+
+default:
+  before_script:
+    - python3 --version
+    - make --version
+    - arm-none-eabi-gcc --version
+    - qemu-system-arm --version
+
+generate_schedule:
+  stage: generate
+  script:
+    - bash App/config_framework/run_framework.sh schedule_example
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - App/generated/tt_generated_schedule.c
+      - App/generated/tt_generated_schedule.h
+      - App/generated/tt_generated_report.txt
+      - App/generated/tt_generated_timeline.csv
+
+build_qemu:
+  stage: build
+  needs:
+    - job: generate_schedule
+      artifacts: true
+  script:
+    - make -C App build
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - App/output/RTOSDemo.out
+      - App/output/RTOSDemo.map
+
+test_qemu:
+  stage: test
+  needs:
+    - job: generate_schedule
+      artifacts: true
+    - job: build_qemu
+      artifacts: true
+  script:
+    - make -C App test-qemu TEST_TIMEOUT=${TEST_TIMEOUT}
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - App/output/qemu_test.log
+      - App/output/qemu_test.err
+      - App/output/tt_metrics.log
+      - App/output/requirements/

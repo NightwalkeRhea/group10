@@ -58,6 +58,8 @@ static void prvChecksumWriterTask(void *pv);
 static void prvChecksumReaderTask(void *pv);
 static int prvTestMailboxChecksumTornRead( void );
 
+/* Initializes a TimelineMailbox_t with Pair_t storage, writes a Pair, asserts that a subsequent read returns true and matches the written data, verifies read succeeds once then fails, then performs a final write and bounded polling (up to 10 tries with delay 1) to assert liveness and matching output. 
+Returns 0 on success. */
 static int prvTestMailboxBasic( void )
 {
     TimelineMailbox_t xMbx;
@@ -106,7 +108,9 @@ static int prvTestMailboxBasic( void )
 
     return 0;
 }
-
+/* Asserts xTimelineMailboxRead returns pdFALSE when ulSeq is set to 1 
+ * (simulating a writer in progress/unstable) and pdTRUE when ulSeq is set
+ * to 2 (simulating stable data); it returns 0. */
 static int prvTestMailboxUnstableRead( void )
 {
     TimelineMailbox_t xMbx;
@@ -148,11 +152,11 @@ static int prvTestEventBits( void )
     return 0;
 }
 
-// payload designed to catch torn reads: multiple words and checksum
+/* Payload designed to catch torn reads: multiple words and checksum */
 typedef struct {
-    uint32_t id;        // linearly increasing writer id;
-    uint32_t words[16]; // larger payload that increases chance of torn copies if logic is wrong
-    uint32_t checksum;  // XOR checksum id+words[];
+    uint32_t id;        /* linearly increasing writer id */
+    uint32_t words[16]; /* larger payload that increases chance of torn copies if logic is wrong */
+    uint32_t checksum;  /* XOR checksum id+words[]; */
 } ChecksumPayload_t;
 
 static uint32_t prcXorChecksum(const ChecksumPayload_t *p){
@@ -164,7 +168,7 @@ static uint32_t prcXorChecksum(const ChecksumPayload_t *p){
     return x;
 }
 
-// shared objects for concurrency tests;
+/* Shared objects for concurrency tests; */
 typedef struct {
     TimelineMailbox_t mbx;
     ChecksumPayload_t storage;
@@ -223,7 +227,7 @@ static void prvChecksumReaderTask(void *pv){
             }
             lastSeenId = out.id;
         }
-        // stop once writer is done and we have observed the final id;
+        /* Stop once writer is done and we have observed the final id; */
         if((ctx->writerDone != 0U) && (lastSeenId <= ctx->writerFinalId)){
             break;
         }
