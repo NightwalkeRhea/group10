@@ -33,7 +33,6 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "timers.h"
-#include "queue.h"
 
 #ifdef TL_COMM_TEST_STANDALONE
 /* Minimal stubs to compile without FreeRTOS. */

@@ -24,7 +24,7 @@ LD := arm-none-eabi-gcc
 SIZE := arm-none-eabi-size
 GDB ?= arm-none-eabi-gdb
 QEMU ?= qemu-system-arm
-TRACE_MODE ?= 1
+TRACE_MODE ?= 0
 GDB_PORT ?= 1234
 
 LINKER_SCRIPT := $(DEMO_BUILD_DIR)/mps2_m3.ld
@@ -136,7 +136,7 @@ VPATH := $(sort $(dir $(SOURCE_FILES)))
 OBJS := $(addprefix $(OUTPUT_DIR)/,$(notdir $(SOURCE_FILES:.c=.o)))
 DEPS := $(OBJS:.o=.d)
 
-all: run
+all: test-qemu
 
 build: $(IMAGE)
 

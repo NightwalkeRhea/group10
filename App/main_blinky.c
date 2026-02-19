@@ -41,22 +41,21 @@
  * timer, launches a test/bootstrap task for timeline + scheduler validation,
  * then starts the FreeRTOS scheduler.
  *
- * The Queue Send Task:
- * The queue send task is implemented by the prvQueueSendTask() function in
- * this file.  It uses vTaskDelayUntil() to create a periodic task that sends
- * the value 100 to the queue every 200 (simulated) milliseconds.
+ * Mailbox Send Task:
+ * The mailbox send task is implemented by the prvMailboxSendTask() function in
+ * this file.  It uses vTaskDelayUntil() to create a periodic task that writes
+ * the value 100 to the task mailbox every 200 (simulated) milliseconds.
  *
- * The Queue Send Software Timer:
+ * Mailbox Send Software Timer:
  * The timer is an auto-reload timer with a period of two (simulated) seconds.
- * Its callback function writes the value 200 to the queue.  The callback
- * function is implemented by prvQueueSendTimerCallback() within this file.
+ * Its callback writes the value 200 to the timer mailbox.  The callback
+ * function is implemented by prvMailboxSendTimerCallback() within this file.
  *
- * The Queue Receive Task:
- * The queue receive task is implemented by the prvQueueReceiveTask() function
- * in this file.  prvQueueReceiveTask() waits for data to arrive on the queue.
+ * Mailbox Receive Task:
+ * The mailbox receive task is implemented by the prvMailboxReceiveTask() function
+ * in this file.  prvMailboxReceiveTask() polls both mailboxes for updates.
  * When data is received, the task checks the value of the data, then outputs a
- * message to indicate if the data came from the queue send task or the queue
- * send software timer.
+ * message to indicate if the data came from the periodic task or software timer.
  */
 
 /* Standard includes. */
@@ -71,16 +70,15 @@
 #include "tt_scheduler.h"
 
 /* Priorities at which the tasks are created. */
-#define mainQUEUE_RECEIVE_TASK_PRIORITY    ( tskIDLE_PRIORITY + 2 )
-#define mainQUEUE_SEND_TASK_PRIORITY       ( tskIDLE_PRIORITY + 1 )
+#define mainMAILBOX_RECEIVE_TASK_PRIORITY    ( tskIDLE_PRIORITY + 2 )
+#define mainMAILBOX_SEND_TASK_PRIORITY       ( tskIDLE_PRIORITY + 1 )
 
-/* The rate at which data is sent to the queue.  The times are converted from
+/* The rate at which data is sent to mailboxes. The times are converted from
  * milliseconds to ticks using the pdMS_TO_TICKS() macro. */
 #define mainTASK_SEND_FREQUENCY_MS         pdMS_TO_TICKS( 200UL )
 #define mainTIMER_SEND_FREQUENCY_MS        pdMS_TO_TICKS( 2000UL )
 
-/* The values sent to the queue receive task from the queue send task and the
- * queue send software timer respectively. */
+/* Values sent to the mailbox receive task from periodic task and timer. */
 #define mainVALUE_SENT_FROM_TASK           ( 100UL )
 #define mainVALUE_SENT_FROM_TIMER          ( 200UL )
 
@@ -93,13 +91,13 @@ static uint32_t missedTask = 0, missedTimer = 0;
 /*
  * The tasks as described in the comments at the top of this file.
  */
-static void prvQueueReceiveTask( void * pvParameters );
-static void prvQueueSendTask( void * pvParameters );
+static void prvMailboxReceiveTask( void * pvParameters );
+static void prvMailboxSendTask( void * pvParameters );
 
 /*
  * The callback function executed when the software timer expires.
  */
-static void prvQueueSendTimerCallback( TimerHandle_t xTimerHandle );
+static void prvMailboxSendTimerCallback( TimerHandle_t xTimerHandle );
 
 /*-----------------------------------------------------------*/
 /*
@@ -157,26 +155,26 @@ void main_blinky( void )
     vTimelineMailboxInit (&xMbxFromTask, &xStorageFromTask, sizeof(BlinkyMsg_t));
     vTimelineMailboxInit (&xMbxFromTimer, &xStorageFromTimer, sizeof(BlinkyMsg_t));
 
-    /* TODO TraceRecorder (Tweak 4): Setting a name for the queue (optional). */
+    /* TODO TraceRecorder (Tweak 4): set names for trace channels if needed. */
     
 
     /* Start the two tasks as described in the comments at the top of this
         * file. */
-    xTaskCreate( prvQueueReceiveTask,             /* The function that implements the task. */
+    xTaskCreate( prvMailboxReceiveTask,           /* The function that implements the task. */
                     "Rx",                            /* The text name assigned to the task - for debug only as it is not used by the kernel. */
                     configMINIMAL_STACK_SIZE,        /* The size of the stack to allocate to the task. */
                     NULL,                            /* The parameter passed to the task - not used in this simple case. */
-                    mainQUEUE_RECEIVE_TASK_PRIORITY,  /* The priority assigned to the task. */
+                    mainMAILBOX_RECEIVE_TASK_PRIORITY, /* The priority assigned to the task. */
                     NULL );                          /* The task handle is not required, so NULL is passed. */
 
-    xTaskCreate( prvQueueSendTask, "TX", configMINIMAL_STACK_SIZE, NULL, mainQUEUE_SEND_TASK_PRIORITY, NULL );
+    xTaskCreate( prvMailboxSendTask, "TX", configMINIMAL_STACK_SIZE, NULL, mainMAILBOX_SEND_TASK_PRIORITY, NULL );
     xTaskCreate( vTimelineCommTestTask, "TLTest", configMINIMAL_STACK_SIZE + 256, NULL, tskIDLE_PRIORITY + 2, NULL);
     /* Create the software timer, but don't start it yet. */
     xTimer = xTimerCreate( "Timer",                     /* The text name assigned to the software timer - for debug only as it is not used by the kernel. */
                             xTimerPeriod,                /* The period of the software timer in ticks. */
                             pdTRUE,                      /* xAutoReload is set to pdTRUE, so this is an auto-reload timer. */
                             NULL,                        /* The timer's ID is not used. */
-                            prvQueueSendTimerCallback ); /* The function executed when the timer expires. */
+                            prvMailboxSendTimerCallback ); /* The function executed when the timer expires. */
     configASSERT(xTimer != NULL );
     xTimerStart( xTimer, 0 );                           /* The scheduler has not started so use a block time of 0. */
 
@@ -195,7 +193,7 @@ void main_blinky( void )
 }
 /*-----------------------------------------------------------*/
 
-static void prvQueueSendTask( void * pvParameters )
+static void prvMailboxSendTask( void * pvParameters )
 {
     TickType_t xNextWakeTime;
     const TickType_t xBlockTime = mainTASK_SEND_FREQUENCY_MS;
@@ -223,7 +221,7 @@ static void prvQueueSendTask( void * pvParameters )
 }
 /*-----------------------------------------------------------*/
 
-static void prvQueueSendTimerCallback( TimerHandle_t xTimerHandle )
+static void prvMailboxSendTimerCallback( TimerHandle_t xTimerHandle )
 {
 
     /* This is the software timer callback function.  The software timer has a
@@ -241,7 +239,7 @@ static void prvQueueSendTimerCallback( TimerHandle_t xTimerHandle )
 }
 /*-----------------------------------------------------------*/
 
-static void prvQueueReceiveTask( void * pvParameters )
+static void prvMailboxReceiveTask( void * pvParameters )
 {
 
     /* Prevent the compiler warning about the unused parameter. */
@@ -259,9 +257,7 @@ static void prvQueueReceiveTask( void * pvParameters )
     BlinkyMsg_t xMsg;
     for( ; ; )
     {
-        /* Poll the mailbox from task */
-        /*  To get here something must have been received from the queue, but
-         * is it an expected value? */
+        /* Poll mailbox written by periodic task. */
         
             /* It is normally not good to call printf() from an embedded system,
              * although it is ok in this simulated case. */
@@ -291,7 +287,7 @@ static void prvQueueReceiveTask( void * pvParameters )
         configASSERT( xMsg.xTick >= lastTaskTick );
         lastTaskTick = xMsg.xTick;
 
-        printf( "Message received from task In mailbox\r\n" );
+        printf( "Message received from task mailbox\r\n" );
     }
 
         /* Poll mailbox from timer. */
@@ -309,7 +305,7 @@ static void prvQueueReceiveTask( void * pvParameters )
             configASSERT( xMsg.xTick >= lastTimerTick );
             lastTimerTick = xMsg.xTick;
 
-            printf( "Message received from software timer in mailbox\r\n" );
+            printf( "Message received from timer mailbox\r\n" );
         }
         vTaskDelay(pdMS_TO_TICKS(5000U));
         static TickType_t lastPrint = 0;
