@@ -58,7 +58,7 @@ void vTTErrorClear(void)
 {
     taskENTER_CRITICAL();
     xLastError.code = TT_ERR_NONE;
-    xLastError.task_id = 0u;
+    xLastError.task_id = TT_TASK_ID_NA;
     xLastError.tick = 0u;
     xLastError.info = 0u;
     ucHasLastError = 0u;

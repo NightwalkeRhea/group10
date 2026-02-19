@@ -24,7 +24,9 @@ LD := arm-none-eabi-gcc
 SIZE := arm-none-eabi-size
 GDB ?= arm-none-eabi-gdb
 QEMU ?= qemu-system-arm
-TRACE_MODE ?= 0
+TRACE_MODE ?= 1
+# 0: tick.xxx, 1: tick only.
+TRACE_TICK_FORMAT ?= 1
 GDB_PORT ?= 1234
 
 LINKER_SCRIPT := $(DEMO_BUILD_DIR)/mps2_m3.ld
@@ -49,6 +51,7 @@ CFLAGS += -Wall -Wextra -Wshadow -Wno-unused-value
 CFLAGS += -MMD -MP -MF"$(@:.o=.d)" -MT $@
 CFLAGS += $(INCLUDE_DIRS)
 CFLAGS += -DTT_TRACE_MODE=$(TRACE_MODE)
+CFLAGS += -DTT_TRACE_TICK_FORMAT=$(TRACE_TICK_FORMAT)
 
 LDFLAGS := -T $(LINKER_SCRIPT)
 LDFLAGS += -Xlinker -Map=$(OUTPUT_DIR)/RTOSDemo.map

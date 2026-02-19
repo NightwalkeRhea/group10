@@ -32,6 +32,9 @@
 #include "tt_scheduler.h"
 #include <stdint.h>
 
+/* Sentinel for errors not tied to any specific TT task id. */
+#define TT_TASK_ID_NA ((uint16_t)UINT16_MAX)
+
 /* Snapshot of the most recent scheduler/runtime error.
  * Captures code, task id, tick, and optional info payload. */
 typedef struct
