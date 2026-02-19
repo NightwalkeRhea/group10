@@ -433,8 +433,9 @@ static int prvTestCfgRejectsTooManyHrtInSubframe( void )
 {
     TT_ErrorCode xErr = TT_ERR_NONE;
     TT_TaskCfg xCfg[ TT_MAX_HRT_PER_SUBFRAME + 1U ];
+    const uint16_t usTaskCount = ( uint16_t ) ( TT_MAX_HRT_PER_SUBFRAME + 1U );
 
-    for( uint16_t i = 0U; i < ( uint16_t ) ( TT_MAX_HRT_PER_SUBFRAME + 1U ); i++ )
+    for( uint16_t i = 0U; i < usTaskCount; i++ )
     {
         xCfg[ i ].pcTaskName = "HRT";
         xCfg[ i ].pxTaskCode = prvNominalTask;
@@ -445,12 +446,19 @@ static int prvTestCfgRejectsTooManyHrtInSubframe( void )
         xCfg[ i ].ulEndUs = ( ( uint32_t ) i + 1U ) * 1000U;
     }
 
-    if( xTTConfigureScheduler( xCfg, ( uint16_t ) ( TT_MAX_HRT_PER_SUBFRAME + 1U ), &xErr ) != pdFAIL )
+    if( xTTConfigureScheduler( xCfg, usTaskCount, &xErr ) != pdFAIL )
     {
         return 1;
     }
 
-    if( xErr != TT_ERR_CFG_TOO_MANY_HRT_IN_SUBFRAME )
+    if( TT_MAX_TASKS < ( TT_MAX_HRT_PER_SUBFRAME + 1U ) )
+    {
+        if( xErr != TT_ERR_CFG_TASK_COUNT )
+        {
+            return 1;
+        }
+    }
+    else if( xErr != TT_ERR_CFG_TOO_MANY_HRT_IN_SUBFRAME )
     {
         return 1;
     }
