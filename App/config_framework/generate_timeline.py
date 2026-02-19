@@ -468,7 +468,7 @@ def _render_csv(result: AnalysisResult) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _render_report(result: AnalysisResult) -> str:
+def _render_report(result: AnalysisResult, input_path: Path) -> str:
     """Render a human-readable analysis report summarizing checks, errors,
     warnings, and utilization numbers.
     """
@@ -483,6 +483,8 @@ def _render_report(result: AnalysisResult) -> str:
         f"Status: {'PASS' if result.passed else 'FAIL'}",
         "",
         "Input summary",
+        f"- source_json: {input_path.name}",
+        f"- source_path: {input_path.resolve()}",
         f"- tick_hz: {result.tick_hz}",
         f"- major_frame_us: {result.major_frame_us}",
         f"- subframe_count: {result.subframe_count}",
@@ -582,7 +584,7 @@ def main(argv: List[str]) -> int:
 
     _write_text(header_path, _render_header(result, len(result.task_table)))
     _write_text(source_path, _render_source(result))
-    _write_text(report_path, _render_report(result))
+    _write_text(report_path, _render_report(result, input_path))
     _write_text(csv_path, _render_csv(result))
 
     print(f"Generated: {header_path}")

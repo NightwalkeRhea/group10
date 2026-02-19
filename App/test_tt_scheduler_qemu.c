@@ -904,6 +904,10 @@ static int prvTestGeneratedTimelineNoDeadlineMiss( void )
 {
     TT_ErrorCode xErr = TT_ERR_NONE;
     TT_RuntimeMetricsSummary xSummary;
+    TT_ErrorRecord xLastError;
+    BaseType_t xWaitOk;
+    BaseType_t xHaveSummary = pdFALSE;
+    uint32_t ulDeadlineMissCount;
 
     vTTErrorClear();
     vTTTraceClear();
@@ -912,18 +916,90 @@ static int prvTestGeneratedTimelineNoDeadlineMiss( void )
 
     if( xTTConfigureScheduler( xGeneratedTimelineTasks, usGeneratedTimelineTaskCount, &xErr ) != pdPASS )
     {
+        printf( "TTSchedGeneratedNoDeadlineMissDiag: configure_failed err=%u task_count=%u\n",
+                ( unsigned ) xErr,
+                ( unsigned ) usGeneratedTimelineTaskCount );
         return 1;
     }
 
     vTTStart();
 
-    if( prvWaitForMetricsFrame( 12U, &xSummary, pdMS_TO_TICKS( 1000U ) ) == pdFALSE )
+    xWaitOk = prvWaitForMetricsFrame( 12U, &xSummary, pdMS_TO_TICKS( 1000U ) );
+    if( xWaitOk == pdFALSE )
     {
+        if( xTTGetLatestMetricsSummary( &xSummary ) == pdPASS )
+        {
+            xHaveSummary = pdTRUE;
+        }
+
+        ulDeadlineMissCount = ulTTErrorGetCount( TT_ERR_RT_DEADLINE_MISS );
+
+        if( ucTTErrorGetLast( &xLastError ) != 0U )
+        {
+            if( xHaveSummary == pdTRUE )
+            {
+                printf( "TTSchedGeneratedNoDeadlineMissDiag: wait_timeout target_frame=12 latest_frame=%u jitter=%u overhead_x100=%u deadline_miss_count=%u last_err=%u last_task=%u last_tick=%u last_info=%u\n",
+                        ( unsigned ) xSummary.ulFrameIndex,
+                        ( unsigned ) xSummary.xMaxJitterTicks,
+                        ( unsigned ) xSummary.ulCpuOverheadX100,
+                        ( unsigned ) ulDeadlineMissCount,
+                        ( unsigned ) xLastError.code,
+                        ( unsigned ) xLastError.task_id,
+                        ( unsigned ) xLastError.tick,
+                        ( unsigned ) xLastError.info );
+            }
+            else
+            {
+                printf( "TTSchedGeneratedNoDeadlineMissDiag: wait_timeout target_frame=12 latest_frame=none deadline_miss_count=%u last_err=%u last_task=%u last_tick=%u last_info=%u\n",
+                        ( unsigned ) ulDeadlineMissCount,
+                        ( unsigned ) xLastError.code,
+                        ( unsigned ) xLastError.task_id,
+                        ( unsigned ) xLastError.tick,
+                        ( unsigned ) xLastError.info );
+            }
+        }
+        else
+        {
+            if( xHaveSummary == pdTRUE )
+            {
+                printf( "TTSchedGeneratedNoDeadlineMissDiag: wait_timeout target_frame=12 latest_frame=%u jitter=%u overhead_x100=%u deadline_miss_count=%u no_last_error=1\n",
+                        ( unsigned ) xSummary.ulFrameIndex,
+                        ( unsigned ) xSummary.xMaxJitterTicks,
+                        ( unsigned ) xSummary.ulCpuOverheadX100,
+                        ( unsigned ) ulDeadlineMissCount );
+            }
+            else
+            {
+                printf( "TTSchedGeneratedNoDeadlineMissDiag: wait_timeout target_frame=12 latest_frame=none deadline_miss_count=%u no_last_error=1\n",
+                        ( unsigned ) ulDeadlineMissCount );
+            }
+        }
         return 1;
     }
 
-    if( ulTTErrorGetCount( TT_ERR_RT_DEADLINE_MISS ) != 0U )
+    ulDeadlineMissCount = ulTTErrorGetCount( TT_ERR_RT_DEADLINE_MISS );
+    if( ulDeadlineMissCount != 0U )
     {
+        if( ucTTErrorGetLast( &xLastError ) != 0U )
+        {
+            printf( "TTSchedGeneratedNoDeadlineMissDiag: deadline_miss_count=%u frame=%u jitter=%u overhead_x100=%u last_err=%u last_task=%u last_tick=%u last_info=%u\n",
+                    ( unsigned ) ulDeadlineMissCount,
+                    ( unsigned ) xSummary.ulFrameIndex,
+                    ( unsigned ) xSummary.xMaxJitterTicks,
+                    ( unsigned ) xSummary.ulCpuOverheadX100,
+                    ( unsigned ) xLastError.code,
+                    ( unsigned ) xLastError.task_id,
+                    ( unsigned ) xLastError.tick,
+                    ( unsigned ) xLastError.info );
+        }
+        else
+        {
+            printf( "TTSchedGeneratedNoDeadlineMissDiag: deadline_miss_count=%u frame=%u jitter=%u overhead_x100=%u no_last_error=1\n",
+                    ( unsigned ) ulDeadlineMissCount,
+                    ( unsigned ) xSummary.ulFrameIndex,
+                    ( unsigned ) xSummary.xMaxJitterTicks,
+                    ( unsigned ) xSummary.ulCpuOverheadX100 );
+        }
         return 1;
     }
 
