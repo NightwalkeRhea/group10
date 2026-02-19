@@ -620,7 +620,7 @@ static uint16_t usIdFromHandle(TaskHandle_t h)
         if (xScheduler.xRuntimeTiming[i].xHandle == h)
             return i;
     }
-    vTTErrorHook(TT_ERR_INVALID_HANDLE, 0u, xTaskGetTickCount());
+    vTTErrorHook(TT_ERR_INVALID_HANDLE, TT_TASK_ID_NA, xTaskGetTickCount());
     return 0;
 }
 
@@ -1029,12 +1029,12 @@ BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t usTaskCount,
     /* Basic input checks. */
     if (cfg == NULL)
     {
-        return prvFailCfg(TT_ERR_CFG_NULL, 0u, out_error);
+        return prvFailCfg(TT_ERR_CFG_NULL, TT_TASK_ID_NA, out_error);
     }
 
     if ((usTaskCount == 0u) || (usTaskCount > TT_MAX_TASKS))
     {
-        return prvFailCfg(TT_ERR_CFG_TASK_COUNT, 0u, out_error);
+        return prvFailCfg(TT_ERR_CFG_TASK_COUNT, TT_TASK_ID_NA, out_error);
     }
 
     memset(hrt_count_per_sf, 0, sizeof(hrt_count_per_sf));
@@ -1183,7 +1183,7 @@ void vTTStart(void)
     /* Start the scheduler: ensure tasks exist and reset frame state. */
     if (xScheduler.xConfigured == pdFALSE)
     {
-        vTTErrorHook(TT_ERR_RT_NOT_CONFIGURED, 0u, xTaskGetTickCount());
+        vTTErrorHook(TT_ERR_RT_NOT_CONFIGURED, TT_TASK_ID_NA, xTaskGetTickCount());
         return;
     }
 
@@ -1562,7 +1562,7 @@ void vTTTickHook(void)
         /* Guard against invalid time settings. */
         if ((xMajorLen == 0u) || (xSubframeLen == 0u))
         {
-            vTTErrorHook(TT_ERR_CFG_TIME_BOUNDS, 0u, xNow);
+            vTTErrorHook(TT_ERR_CFG_TIME_BOUNDS, TT_TASK_ID_NA, xNow);
             vTTAccumulateSchedulerCyclesFromISR(xNow, ulSchedBeginCycle);
             return;
         }

@@ -1,18 +1,15 @@
 {
     "version": "0.2.0",
     "configurations": [
-        {
-            "name": "QEMU Cortex-M3 (Cortex-Debug extension, TCP :1234)",
+       {
+            "name": "QEMU Cortex-M3 (Cortex-Debug, stdio)",
             "type": "cortex-debug",
             "request": "launch",
             "cwd": "${workspaceFolder}/App",
             "executable": "${workspaceFolder}/App/output/RTOSDemo.out",
             "servertype": "external",
-            // Alternative (if using gdb-multiarch instead of arm-none-eabi-gdb):
-            // "gdbTarget": "127.0.0.1:1234",
-            // "gdbPath": "/usr/bin/gdb-multiarch",
-            "gdbTarget": "127.0.0.1:1234",
-            "gdbPath": "arm-none-eabi-gdb",
+            "gdbTarget": "| qemu-system-arm -machine mps2-an385 -cpu cortex-m3 -kernel ${workspaceFolder}/App/output/RTOSDemo.out -monitor none -nographic -serial null -S -gdb stdio",
+            "gdbPath": "/usr/bin/gdb-multiarch",
             "device": "Cortex-M3",
             "runToEntryPoint": "main"
         },

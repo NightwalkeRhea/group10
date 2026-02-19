@@ -47,7 +47,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .xTaskType = TT_HRT,
         .usSubframeId = 0u,
         .ulStartUs = 0u,
-        .ulEndUs = 5500u
+        .ulEndUs = 6000u
     },
     {
         .pcTaskName = "T2_Debounce",
@@ -55,8 +55,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .pvParameters = NULL,
         .xTaskType = TT_HRT,
         .usSubframeId = 0u,
-        .ulStartUs = 5500u,
-        .ulEndUs = 9800u
+        .ulStartUs = 6000u,
+        .ulEndUs = 10000u
     },
     {
         .pcTaskName = "T3_LocalProc",
@@ -65,7 +65,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .xTaskType = TT_HRT,
         .usSubframeId = 1u,
         .ulStartUs = 10000u,
-        .ulEndUs = 14800u
+        .ulEndUs = 15000u
     },
     {
         .pcTaskName = "T4_CanRx",
@@ -73,8 +73,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .pvParameters = NULL,
         .xTaskType = TT_HRT,
         .usSubframeId = 1u,
-        .ulStartUs = 16000u,
-        .ulEndUs = 19800u
+        .ulStartUs = 17000u,
+        .ulEndUs = 20000u
     },
     {
         .pcTaskName = "T5_BodyLogic",
@@ -83,7 +83,7 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .xTaskType = TT_HRT,
         .usSubframeId = 2u,
         .ulStartUs = 20000u,
-        .ulEndUs = 25200u
+        .ulEndUs = 26000u
     },
     {
         .pcTaskName = "T6_Output",
@@ -91,8 +91,8 @@ const TT_TaskCfg xGeneratedTimelineTasks[ TT_GENERATED_TASK_COUNT ] =
         .pvParameters = NULL,
         .xTaskType = TT_HRT,
         .usSubframeId = 2u,
-        .ulStartUs = 25200u,
-        .ulEndUs = 29800u
+        .ulStartUs = 26000u,
+        .ulEndUs = 30000u
     },
     {
         .pcTaskName = "T7_Diagnostics",

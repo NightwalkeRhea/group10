@@ -87,6 +87,40 @@ static TickType_t prvTraceDisplayTick(TickType_t tick)
     return (tick - xTraceBaseTick);
 }
 
+#if ( TT_TRACE_MODE == TT_TRACE_MODE_PRINTF_DRAIN )
+#ifndef TT_TRACE_TICK_FORMAT
+    #define TT_TRACE_TICK_FORMAT (0u)
+#endif
+
+/* Print common tick prefix with tick.xxx precision. */
+static void prvTracePrintTickPrefixWithSubtick(const TT_TraceEvent *event)
+{
+    printf("[ tick:%u.%03u ] ",
+           (unsigned)prvTraceDisplayTick(event->tick),
+           (unsigned)event->tick_percentage);
+}
+
+/* Print common tick prefix with tick-only precision. */
+static void prvTracePrintTickPrefixTickOnly(const TT_TraceEvent *event)
+{
+    printf("[ tick:%u ] ",
+           (unsigned)prvTraceDisplayTick(event->tick));
+}
+
+/* Select tick prefix format:
+ * - TT_TRACE_TICK_FORMAT=0 -> tick.xxx
+ * - TT_TRACE_TICK_FORMAT=1 -> tick
+ * Any other value falls back to tick.xxx. */
+static void prvTracePrintPrefix(const TT_TraceEvent *event)
+{
+#if ( TT_TRACE_TICK_FORMAT == 1u )
+    prvTracePrintTickPrefixTickOnly(event);
+#else
+    prvTracePrintTickPrefixWithSubtick(event);
+#endif
+}
+#endif
+
 /* Set/refresh the trace display base tick.
  * Used to keep output easy to read around runtime transitions. */
 void vTTTraceResetBase(TickType_t xBaseTick)
@@ -118,27 +152,24 @@ void vTTTraceEmit(const TT_TraceEvent *event)
 
     if (type == TT_TRACE_FORCED_TERMINATION)
     {
-        printf("[ tick:%u.%03u ] task=%s %s reason=%s\n",
-               (unsigned)prvTraceDisplayTick(event->tick),
-               (unsigned)event->tick_percentage,
+        prvTracePrintPrefix(event);
+        printf("task=%s %s reason=%s\n",
                task_name,
                prvTraceEventName(type),
                prvTerminationReasonName(event->info));
     }
     else if (type == TT_TRACE_DEADLINE_MISS)
     {
-        printf("[ tick:%u.%03u ] task=%s %s deadline_tick=%u\n",
-               (unsigned)prvTraceDisplayTick(event->tick),
-               (unsigned)event->tick_percentage,
+        prvTracePrintPrefix(event);
+        printf("task=%s %s deadline_tick=%u\n",
                task_name,
                prvTraceEventName(type),
                (unsigned)event->info);
     }
     else
     {
-        printf("[ tick:%u.%03u ] task=%s %s\n",
-               (unsigned)prvTraceDisplayTick(event->tick),
-               (unsigned)event->tick_percentage,
+        prvTracePrintPrefix(event);
+        printf("task=%s %s\n",
                task_name,
                prvTraceEventName(type));
     }
