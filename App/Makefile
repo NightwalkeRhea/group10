@@ -24,7 +24,11 @@ LD := arm-none-eabi-gcc
 SIZE := arm-none-eabi-size
 GDB ?= arm-none-eabi-gdb
 QEMU ?= qemu-system-arm
-TRACE_MODE ?= 0
+TRACE_MODE ?= 1
+# 0: run mailbox+scheduler tests then start generated timeline runtime.
+# 1: run generated timeline runtime only (no tests).
+# 2: run mailbox demo only.
+APP_STARTUP_MODE ?= 0
 GDB_PORT ?= 1234
 
 LINKER_SCRIPT := $(DEMO_BUILD_DIR)/mps2_m3.ld
@@ -49,6 +53,7 @@ CFLAGS += -Wall -Wextra -Wshadow -Wno-unused-value
 CFLAGS += -MMD -MP -MF"$(@:.o=.d)" -MT $@
 CFLAGS += $(INCLUDE_DIRS)
 CFLAGS += -DTT_TRACE_MODE=$(TRACE_MODE)
+CFLAGS += -DAPP_STARTUP_MODE=$(APP_STARTUP_MODE)
 
 LDFLAGS := -T $(LINKER_SCRIPT)
 LDFLAGS += -Xlinker -Map=$(OUTPUT_DIR)/RTOSDemo.map
@@ -143,6 +148,14 @@ build: $(IMAGE)
 run: $(IMAGE)
 	$(QEMU) $(QEMU_ARGS)
 
+run-runtime-only:
+	$(MAKE) clean APP_STARTUP_MODE=1
+	$(MAKE) run APP_STARTUP_MODE=1 TRACE_MODE=1
+
+run-mailbox-demo:
+	$(MAKE) clean APP_STARTUP_MODE=2
+	$(MAKE) run APP_STARTUP_MODE=2 TRACE_MODE=1
+
 run-gdb: $(IMAGE)
 	$(QEMU) $(QEMU_ARGS) -s -S
 
@@ -187,7 +200,14 @@ gdb_attach: $(IMAGE)
 		-ex "target remote localhost:$(GDB_PORT)" \
 		-ex "monitor reset halt"
 
-test-qemu: $(IMAGE)
+test-qemu:
+	@$(MAKE) --no-print-directory _test-qemu-run \
+		APP_STARTUP_MODE=0 \
+		TEST_TIMEOUT=$(TEST_TIMEOUT) \
+		TRACE_MODE=$(TRACE_MODE) \
+		QEMU=$(QEMU)
+
+_test-qemu-run: $(IMAGE)
 	@mkdir -p $(OUTPUT_DIR)
 	@rm -f $(TEST_LOG) $(TEST_ERR) $(METRICS_LOG)
 	@echo "Running QEMU tests (timeout=$(TEST_TIMEOUT)s, qemu=$(QEMU))"
@@ -265,4 +285,4 @@ print-%:
 -include $(DEPS)
 
 
-.PHONY: all build run run-gdb gdb_server_bg gdb_server_stop gdb_attach gdb_start test-qemu req-logs clean print-% test-host
+.PHONY: all build run run-runtime-only run-mailbox-demo run-gdb gdb_server_bg gdb_server_stop gdb_attach gdb_start test-qemu _test-qemu-run req-logs clean print-% test-host

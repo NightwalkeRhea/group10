@@ -268,24 +268,33 @@ static volatile BaseType_t xMetricsPrintEnabled = pdTRUE;
 /* =========================
  * Helpers
  * ========================= */
-/* Convert microseconds to RTOS ticks.
+/* Convert microseconds to RTOS ticks using floor quantization.
  * Inputs: time in microseconds.
- * Returns: number of OS ticks (truncated).
+ * Returns: number of OS ticks.
  * Notes: integer math for deterministic embedded behavior. */
-static TickType_t prvUsToTicks(uint32_t us)
+static TickType_t prvUsToTicksFloor(uint32_t us)
 {
-    /* Convert microseconds to FreeRTOS ticks with integer math. */
     uint64_t num = (uint64_t)us * (uint64_t)configTICK_RATE_HZ;
     return (TickType_t)(num / 1000000ull);
 }
 
+/* Convert microseconds to RTOS ticks using ceil quantization.
+ * Inputs: time in microseconds.
+ * Returns: number of OS ticks.
+ * Notes: used for task releases/deadlines to avoid shrinking windows. */
+static TickType_t prvUsToTicksCeil(uint32_t us)
+{
+    uint64_t num = (uint64_t)us * (uint64_t)configTICK_RATE_HZ;
+    return (TickType_t)((num + 999999ull) / 1000000ull);
+}
+
 /* Get major frame duration in ticks.
- * Returns: prvUsToTicks(TT_MAJOR_US). */
-static TickType_t prvMajorTicks(void) { return prvUsToTicks(TT_MAJOR_US); }
+ * Returns: floor(TT_MAJOR_US in ticks). */
+static TickType_t prvMajorTicks(void) { return prvUsToTicksFloor(TT_MAJOR_US); }
 
 /* Get subframe duration in ticks.
- * Returns: prvUsToTicks(TT_SUBFRAME_US). */
-static TickType_t prvSubframeTicks(void) { return prvUsToTicks(TT_SUBFRAME_US); }
+ * Returns: floor(TT_SUBFRAME_US in ticks). */
+static TickType_t prvSubframeTicks(void) { return prvUsToTicksFloor(TT_SUBFRAME_US); }
 
 /* Convert microseconds to CPU cycles.
  * Inputs: time in microseconds.
@@ -674,6 +683,7 @@ static void prvWorkerTask(void *pvParameters)
 {
     /* Each TT task has a static worker task that blocks on notification. */
     const uint16_t idx = *(const uint16_t *)pvParameters;
+    TT_RunState eStateSnapshot;
 
     configASSERT(idx < TT_MAX_TASKS);
 
@@ -681,18 +691,32 @@ static void prvWorkerTask(void *pvParameters)
     {
         (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
+        taskENTER_CRITICAL();
         if ((xScheduler.xConfigured == pdFALSE) || (idx >= xScheduler.usTaskCount))
         {
+            taskEXIT_CRITICAL();
             continue;
         }
 
+        eStateSnapshot = xScheduler.xRuntimeTiming[idx].eState;
+
         /* Release got cancelled before execution (killed in ISR). */
-        if (xIsKillSet(idx) == pdTRUE)
+        if ((xIsKillSet(idx) == pdTRUE) || (eStateSnapshot == RT_KILLED))
         {
             vKillClear(idx);
             xScheduler.xRuntimeTiming[idx].eState = RT_INACTIVE;
+            taskEXIT_CRITICAL();
             continue;
         }
+
+        /* Ignore stale notifications from previous configurations/runs.
+         * A valid release always sets RT_RUNNING before notifying. */
+        if (eStateSnapshot != RT_RUNNING)
+        {
+            taskEXIT_CRITICAL();
+            continue;
+        }
+        taskEXIT_CRITICAL();
 
         /* Call the user task function. */
         vTTTraceLog(TT_TRACE_TASK_START, idx, 0u);
@@ -1086,8 +1110,16 @@ BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t usTaskCount,
         xScheduler.xRuntimeTiming[i].xTaskType = xScheduler.cfg[i].xTaskType;
         xScheduler.xRuntimeTiming[i].xRunTimingActive = pdFALSE;
 
-        xScheduler.xRuntimeTiming[i].xStartTick = prvUsToTicks(xScheduler.cfg[i].ulStartUs);
-        xScheduler.xRuntimeTiming[i].xEndTick = prvUsToTicks(xScheduler.cfg[i].ulEndUs);
+        xScheduler.xRuntimeTiming[i].xStartTick = prvUsToTicksCeil(xScheduler.cfg[i].ulStartUs);
+        xScheduler.xRuntimeTiming[i].xEndTick = prvUsToTicksCeil(xScheduler.cfg[i].ulEndUs);
+
+        /* Reject windows that collapse after tick quantization. */
+        if ((xScheduler.cfg[i].xTaskType == TT_HRT) &&
+            (xScheduler.xRuntimeTiming[i].xEndTick <= xScheduler.xRuntimeTiming[i].xStartTick))
+        {
+            taskEXIT_CRITICAL();
+            return prvFailCfg(TT_ERR_CFG_TIME_ORDER, i, out_error);
+        }
 
         if (xScheduler.cfg[i].xTaskType == TT_HRT)
         {
