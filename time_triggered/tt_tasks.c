@@ -49,6 +49,20 @@ static uint8_t diag_events[8];
  * WCET simulation helper
  * ========================= */
 
+/* QEMU-oriented calibration: ~3 busy-loop iterations per simulated us. */
+#define TT_SIM_WCET_LOOPS_PER_US (3u)
+#define TT_SIM_LOOPS_FROM_US(ulWcetUs) ((uint32_t)(ulWcetUs) * TT_SIM_WCET_LOOPS_PER_US)
+
+/* Generated-profile WCET values (microseconds). */
+#define TT_WCET_US_T1_INPUT_SCAN (2500u)
+#define TT_WCET_US_T2_DEBOUNCE (2500u)
+#define TT_WCET_US_T3_LOCAL_PROCESS (2500u)
+#define TT_WCET_US_T4_CAN_RX (2800u)
+#define TT_WCET_US_T5_BODY_LOGIC (3800u)
+#define TT_WCET_US_T6_OUTPUT (3200u)
+#define TT_WCET_US_T7_DIAGNOSTICS (2500u)
+#define TT_WCET_US_T8_LOGGING (2500u)
+
 /* Check kill requests periodically to bound post-preemption run time. */
 static uint8_t prvBusyWaitOrKill(uint16_t id, uint32_t loops)
 {
@@ -84,7 +98,7 @@ void vTask1_InputScan(void *arg)
         raw_inputs[i] = gpio_state[i];
     }
 
-    if (prvBusyWaitOrKill(id, 200000u) != 0u)
+    if (prvBusyWaitOrKill(id, TT_SIM_LOOPS_FROM_US(TT_WCET_US_T1_INPUT_SCAN)) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -105,7 +119,7 @@ void vTask2_Debounce(void *arg)
         filtered_inputs[i] = (raw_inputs[i] != 0u);
     }
 
-    if (prvBusyWaitOrKill(id, 200000u) != 0u)
+    if (prvBusyWaitOrKill(id, TT_SIM_LOOPS_FROM_US(TT_WCET_US_T2_DEBOUNCE)) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -126,7 +140,7 @@ void vTask3_LocalProcessing(void *arg)
         local_requests[i] = filtered_inputs[i];
     }
 
-    if (prvBusyWaitOrKill(id, 200000u) != 0u)
+    if (prvBusyWaitOrKill(id, TT_SIM_LOOPS_FROM_US(TT_WCET_US_T3_LOCAL_PROCESS)) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -147,7 +161,7 @@ void vTask4_CANRX(void *arg)
         can_state[i] = can_rx_buffer[i];
     }
 
-    if (prvBusyWaitOrKill(id, 150000u) != 0u)
+    if (prvBusyWaitOrKill(id, TT_SIM_LOOPS_FROM_US(TT_WCET_US_T4_CAN_RX)) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -168,7 +182,7 @@ void vTask5_BodyLogic(void *arg)
         output_commands[i] = local_requests[i] | can_state[i];
     }
 
-    if (prvBusyWaitOrKill(id, 240000u) != 0u)
+    if (prvBusyWaitOrKill(id, TT_SIM_LOOPS_FROM_US(TT_WCET_US_T5_BODY_LOGIC)) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -189,7 +203,7 @@ void vTask6_Output(void *arg)
         can_tx_buffer[i] = output_commands[i];
     }
 
-    if (prvBusyWaitOrKill(id, 170000u) != 0u)
+    if (prvBusyWaitOrKill(id, TT_SIM_LOOPS_FROM_US(TT_WCET_US_T6_OUTPUT)) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -211,7 +225,7 @@ void vTask7_Diagnostics(void *arg)
 
     diag_events[0]++;
 
-    if (prvBusyWaitOrKill(id, 200000u) != 0u)
+    if (prvBusyWaitOrKill(id, TT_SIM_LOOPS_FROM_US(TT_WCET_US_T7_DIAGNOSTICS)) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -227,8 +241,7 @@ void vTask8_Logging(void *arg)
     (void)arg;
     uint16_t id = usTTGetMyId();
 
-
-    if (prvBusyWaitOrKill(id, 200000u) != 0u)
+    if (prvBusyWaitOrKill(id, TT_SIM_LOOPS_FROM_US(TT_WCET_US_T8_LOGGING)) != 0u)
     {
         vTTMarkDone(id);
         return;
