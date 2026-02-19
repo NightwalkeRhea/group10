@@ -212,7 +212,7 @@ static BaseType_t prvWaitForMetricsFrame( uint32_t ulMinFrameIndex,
     {
         if( xTTGetLatestMetricsSummary( &xSummary ) == pdPASS )
         {
-            if( xSummary.frame_index >= ulMinFrameIndex )
+            if( xSummary.ulFrameIndex >= ulMinFrameIndex )
             {
                 *pxOut = xSummary;
                 return pdTRUE;
@@ -887,12 +887,12 @@ static int prvTestCpuOverheadRequirement8Tasks( void )
         return 1;
     }
 
-    if( xSummary.task_count > TT_CPU_OVERHEAD_TASK_LIMIT )
+    if( xSummary.usTaskCount > TT_CPU_OVERHEAD_TASK_LIMIT )
     {
         return 1;
     }
 
-    if( xSummary.cpu_overhead_x100 > ( TT_CPU_OVERHEAD_MAX_PCT * 100U ) )
+    if( xSummary.ulCpuOverheadX100 > ( TT_CPU_OVERHEAD_MAX_PCT * 100U ) )
     {
         return 1;
     }
@@ -952,7 +952,7 @@ int iTTSchedulerRunTests( void )
 {
     int iRc = 0;
 
-    vTTSetMetricsPrintEnabled( 0u );
+    vTTSetMetricsPrintEnabled( pdFALSE );
 
     iRc = prvRunOne( "TTSchedCfgNull", prvTestCfgRejectsNullCfg );
     if( iRc != 0 ) { goto done; }
@@ -999,6 +999,6 @@ int iTTSchedulerRunTests( void )
     printf( "TT SCHED TESTS: PASS\n" );
 
 done:
-    vTTSetMetricsPrintEnabled( 1u );
+    vTTSetMetricsPrintEnabled( pdTRUE );
     return iRc;
 }
