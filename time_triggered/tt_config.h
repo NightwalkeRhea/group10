@@ -76,7 +76,7 @@
 #define TT_CPU_OVERHEAD_TASK_LIMIT (8u)
 
 /* Emit one metrics report every N major frames (1 => every frame). */
-#define TT_METRICS_REPORT_EVERY_FRAMES (1u)
+#define xMetricsReport_EVERY_FRAMES (1u)
 
 /* Avoid perturbing tiny scheduler self-tests; runtime schedule still reports. */
 #define TT_METRICS_MIN_TASKS_TO_PRINT (3u)

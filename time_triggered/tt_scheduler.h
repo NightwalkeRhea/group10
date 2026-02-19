@@ -89,38 +89,38 @@ void vTTMarkDone(uint16_t id);
 /* =========================
  *  Scheduler lifecycle API
  * ========================= */
-BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count, TT_ErrorCode *out_error);
+BaseType_t xTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t usTaskCount, TT_ErrorCode *eOutError);
 /* wrapper*/
-void vTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t task_count);
+void vTTConfigureScheduler(const TT_TaskCfg *cfg, uint16_t usTaskCount);
 
 void vTTStart(void);
 
-/* Runtime metrics snapshot for requirement checks. cpu_overhead_x100 is
+/* Runtime metrics snapshot for requirement checks. ulCpuOverheadX100 is
  * percentage scaled by 100 */
 typedef struct
 {
-    uint32_t frame_index;
-    uint32_t cpu_overhead_x100;
-    TickType_t max_jitter_ticks;
-    uint16_t task_count;
-    uint16_t hrt_count;
+    uint32_t ulFrameIndex;
+    uint32_t ulCpuOverheadX100;
+    TickType_t xMaxJitterTicks;
+    uint16_t usTaskCount;
+    uint16_t usHrtCount;
 } TT_RuntimeMetricsSummary;
 
-BaseType_t xTTGetLatestMetricsSummary(TT_RuntimeMetricsSummary *out_summary);
+BaseType_t xTTGetLatestMetricsSummary(TT_RuntimeMetricsSummary *pxOutSummary);
 const char *pcTTGetTaskName(uint16_t id);
 
 /* =========================
  *  FreeRTOS integration
  * ========================= */
 void vTTTickHook(void);
-void vTTErrorHook(TT_ErrorCode code, uint16_t task_id, TickType_t tick);
+void vTTErrorHook(TT_ErrorCode eCode, uint16_t usTaskId, TickType_t xTick);
 
 /* Optional trace export hook (weak). Override to print/serialize trace events. */
-void vTTTraceEmit(const TT_TraceEvent *event);
+void vTTTraceEmit(const TT_TraceEvent *pxEvent);
 
 /* Periodic metrics drain hook (called by trace drain task). */
 void vTTMetricsDrain(void);
-void vTTSetMetricsPrintEnabled(uint8_t ucEnable);
+void vTTSetMetricsPrintEnabled(BaseType_t xEnable);
 
 /* Reset trace display tick base used by printf trace sink. */
 void vTTTraceResetBase(TickType_t xBaseTick);
