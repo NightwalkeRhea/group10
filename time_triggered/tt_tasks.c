@@ -84,7 +84,7 @@ void vTask1_InputScan(void *arg)
         raw_inputs[i] = gpio_state[i];
     }
 
-    if (prvBusyWaitOrKill(id, 260000u) != 0u)
+    if (prvBusyWaitOrKill(id, 200000u) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -105,7 +105,7 @@ void vTask2_Debounce(void *arg)
         filtered_inputs[i] = (raw_inputs[i] != 0u);
     }
 
-    if (prvBusyWaitOrKill(id, 260000u) != 0u)
+    if (prvBusyWaitOrKill(id, 200000u) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -126,7 +126,7 @@ void vTask3_LocalProcessing(void *arg)
         local_requests[i] = filtered_inputs[i];
     }
 
-    if (prvBusyWaitOrKill(id, 260000u) != 0u)
+    if (prvBusyWaitOrKill(id, 200000u) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -147,7 +147,7 @@ void vTask4_CANRX(void *arg)
         can_state[i] = can_rx_buffer[i];
     }
 
-    if (prvBusyWaitOrKill(id, 230000u) != 0u)
+    if (prvBusyWaitOrKill(id, 150000u) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -168,7 +168,7 @@ void vTask5_BodyLogic(void *arg)
         output_commands[i] = local_requests[i] | can_state[i];
     }
 
-    if (prvBusyWaitOrKill(id, 320000u) != 0u)
+    if (prvBusyWaitOrKill(id, 240000u) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -189,7 +189,7 @@ void vTask6_Output(void *arg)
         can_tx_buffer[i] = output_commands[i];
     }
 
-    if (prvBusyWaitOrKill(id, 230000u) != 0u)
+    if (prvBusyWaitOrKill(id, 170000u) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -211,7 +211,7 @@ void vTask7_Diagnostics(void *arg)
 
     diag_events[0]++;
 
-    if (prvBusyWaitOrKill(id, 260000u) != 0u)
+    if (prvBusyWaitOrKill(id, 200000u) != 0u)
     {
         vTTMarkDone(id);
         return;
@@ -228,7 +228,7 @@ void vTask8_Logging(void *arg)
     uint16_t id = usTTGetMyId();
 
 
-    if (prvBusyWaitOrKill(id, 260000u) != 0u)
+    if (prvBusyWaitOrKill(id, 200000u) != 0u)
     {
         vTTMarkDone(id);
         return;
