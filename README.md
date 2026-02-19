@@ -13,7 +13,7 @@ The implementation targets the FreeRTOS Cortex-M3 QEMU demo and provides:
 
 1. Clone the repository and initialize submodules.
 ```sh
-git clone [https://baltig.polito.it/eos25/group10.git]()
+git clone https://baltig.polito.it/eos25/group10.git
 cd group10
 git submodule update --init --recursive
 ```
