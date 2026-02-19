@@ -30,9 +30,9 @@
 #define TT_SUBFRAME_US (TT_MAJOR_US / TT_SUBFRAME_COUNT)
 
 /* Static limits (deterministic memory footprints). */
-#define TT_MAX_TASKS (32u)
+#define TT_MAX_TASKS (8u)
 #define TT_MAX_HRT_PER_SUBFRAME (8u)
-#define TT_MAX_SRT (16u)
+#define TT_MAX_SRT (2u)
 
 /* Trace ring capacity in events. */
 #define TT_TRACE_LEN (256u)
